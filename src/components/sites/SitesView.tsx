@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Site, StatusLamp, RedundancyLevel } from '../../types';
+import { Site, StatusLamp, RedundancyLevel, PcsPowerRatio } from '../../types';
 import { DimensionTreeFilter } from '../common/DimensionTreeFilter';
 import { StatusLampBadge } from '../common/StatusBadge';
 import { EditSiteModal } from './EditSiteModal';
@@ -54,6 +54,7 @@ export const SitesView: React.FC = () => {
     representativeOffice: '上海代表处',
     customer: '中国宝武钢铁集团',
     capacityMw: 10,
+    pcsPowerRatio: '1:1' as PcsPowerRatio,
     coreDeviceCount: 8,
     redundancy: 'DUAL_HOT_BACKUP' as RedundancyLevel,
     redundancyNotes: '',
@@ -96,6 +97,7 @@ export const SitesView: React.FC = () => {
       representativeOffice: '上海代表处',
       customer: '中国宝武钢铁集团',
       capacityMw: 10,
+      pcsPowerRatio: '1:1',
       coreDeviceCount: 8,
       redundancy: 'DUAL_HOT_BACKUP',
       redundancyNotes: '',
@@ -112,6 +114,7 @@ export const SitesView: React.FC = () => {
       representativeOffice: '南京代表处',
       customer: '华能江苏清洁能源',
       capacityMw: 15.0,
+      pcsPowerRatio: '1:2',
       coreDeviceCount: 12,
       redundancy: 'N_PLUS_1',
       redundancyNotes: '从 Excel 批量台账同步',
@@ -237,6 +240,7 @@ export const SitesView: React.FC = () => {
                     <th className="py-3 px-4">维度归属</th>
                     <th className="py-3 px-4">客户</th>
                     <th className="py-3 px-3 text-center">核心设备数</th>
+                    <th className="py-3 px-3 text-center">PCS功率配比</th>
                     <th className="py-3 px-3 font-mono">SLA 阈值</th>
                     <th className="py-3 px-3 font-mono">当期累计可用度</th>
                     <th className="py-3 px-3">状态灯</th>
@@ -247,7 +251,7 @@ export const SitesView: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {filteredSites.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-12 text-center text-slate-400">
+                      <td colSpan={10} className="py-12 text-center text-slate-400">
                         <Radio className="w-8 h-8 mx-auto mb-2 text-slate-400 animate-pulse" />
                         没有符合筛选条件的站点记录
                       </td>
@@ -284,6 +288,11 @@ export const SitesView: React.FC = () => {
                           </td>
                           <td className="py-3 px-3 text-center font-mono font-semibold text-slate-800">
                             {site.coreDeviceCount}
+                          </td>
+                          <td className="py-3 px-3 text-center">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-mono font-semibold text-[11px]">
+                              {site.pcsPowerRatio || '1:1'}
+                            </span>
                           </td>
                           <td className="py-3 px-3 font-mono font-semibold text-slate-800">
                             {site.slaThreshold}%
@@ -542,6 +551,34 @@ export const SitesView: React.FC = () => {
                     }
                     className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 focus:outline-none focus:border-blue-500 focus:bg-white"
                   />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-700 mb-1.5 font-semibold">
+                  PCS 功率配比 <span className="text-red-500">*</span>
+                </label>
+                <div className="grid grid-cols-3 gap-2.5">
+                  {(['1:1', '1:2', '1:4'] as PcsPowerRatio[]).map(ratio => {
+                    const active = newSiteForm.pcsPowerRatio === ratio;
+                    return (
+                      <button
+                        key={ratio}
+                        type="button"
+                        id={`btn-add-site-pcs-ratio-${ratio.replace(':', '-')}`}
+                        onClick={() =>
+                          setNewSiteForm(prev => ({ ...prev, pcsPowerRatio: ratio }))
+                        }
+                        className={`py-2 px-3 rounded border font-mono text-xs font-bold transition-all ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                            : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        {ratio}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

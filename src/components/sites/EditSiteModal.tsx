@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Site, RedundancyLevel } from '../../types';
+import { Site, PcsPowerRatio } from '../../types';
 import {
   X,
   Building2,
@@ -20,13 +20,15 @@ interface EditSiteModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSave: (siteId: string, updatedData: Partial<Site>) => void;
+  initialTab?: 'basic' | 'sla' | 'grid';
 }
 
 export const EditSiteModal: React.FC<EditSiteModalProps> = ({
   site,
   isOpen,
   onClose,
-  onSave
+  onSave,
+  initialTab
 }) => {
   const [formData, setFormData] = useState<Partial<Site>>({});
   const [activeTab, setActiveTab] = useState<'basic' | 'sla' | 'grid'>('basic');
@@ -45,6 +47,7 @@ export const EditSiteModal: React.FC<EditSiteModalProps> = ({
         region: site.region,
         representativeOffice: site.representativeOffice,
         capacityMw: site.capacityMw,
+        pcsPowerRatio: site.pcsPowerRatio || '1:1',
         gridVoltageLevel: site.gridVoltageLevel || '35kV',
         location: site.location || '示范基地配电站内',
         domain: site.domain || '独立储能电站',
@@ -53,10 +56,11 @@ export const EditSiteModal: React.FC<EditSiteModalProps> = ({
         redundancy: site.redundancy,
         redundancyNotes: site.redundancyNotes
       });
+      setActiveTab(initialTab || 'basic');
       setErrorMsg(null);
       setIsSuccess(false);
     }
-  }, [site, isOpen]);
+  }, [site, isOpen, initialTab]);
 
   if (!isOpen || !site) return null;
 
@@ -100,7 +104,7 @@ export const EditSiteModal: React.FC<EditSiteModalProps> = ({
                 </span>
               </h3>
               <p className="text-xs text-slate-500">
-                修改所属客户、运维负责人、装机容量、SLA及并网工程台账信息，保存后全网实时联动生效
+                修改所属客户、运维负责人、装机容量、PCS功率配比、SLA及并网工程台账信息，保存后全网实时联动生效
               </p>
             </div>
           </div>
@@ -148,7 +152,7 @@ export const EditSiteModal: React.FC<EditSiteModalProps> = ({
             }`}
           >
             <Zap className="w-3.5 h-3.5" />
-            <span>工程容量与并网接入</span>
+            <span>工程容量与PCS配比</span>
           </button>
         </div>
 
@@ -417,6 +421,32 @@ export const EditSiteModal: React.FC<EditSiteModalProps> = ({
                     <option value="220kV">220kV 区域变电站</option>
                     <option value="0.4kV">0.4kV 低压配电网</option>
                   </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    PCS 功率配比
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['1:1', '1:2', '1:4'] as PcsPowerRatio[]).map(ratio => {
+                      const active = (formData.pcsPowerRatio || '1:1') === ratio;
+                      return (
+                        <button
+                          key={ratio}
+                          type="button"
+                          id={`btn-edit-site-pcs-ratio-${ratio.replace(':', '-')}`}
+                          onClick={() => setFormData({ ...formData, pcsPowerRatio: ratio })}
+                          className={`py-2 px-2 rounded-lg border font-mono text-xs font-bold transition-all shadow-2xs ${
+                            active
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          {ratio}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>

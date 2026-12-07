@@ -5,13 +5,8 @@ import {
   Bell,
   Sparkles,
   Search,
-  Shield,
-  RefreshCw,
   UserCheck,
   ChevronDown,
-  Activity,
-  Layers,
-  HelpCircle,
   Zap,
   Server,
   SunMedium
@@ -29,7 +24,6 @@ export const Header: React.FC = () => {
     syncContracts,
     isAiDrawerOpen,
     setIsAiDrawerOpen,
-    openAiDrawer,
     currentDomain,
     setCurrentDomain
   } = useApp();

@@ -49,6 +49,7 @@ export const SiteDetailView: React.FC = () => {
   } = useApp();
 
   const [showEditModal, setShowEditModal] = useState(false);
+  const [editModalInitialTab, setEditModalInitialTab] = useState<'basic' | 'sla' | 'grid'>('basic');
   const [openLogPickerTrigger, setOpenLogPickerTrigger] = useState(0);
 
   const site = sites.find(s => s.id === selectedSiteId) || sites[0];
@@ -163,6 +164,22 @@ export const SiteDetailView: React.FC = () => {
                 <span>
                   装机规模: <strong className="text-slate-800 font-medium">{site.capacityMw} MW</strong>
                 </span>
+                <span className="inline-flex items-center gap-1 group/field">
+                  PCS功率配比:{' '}
+                  <strong className="text-indigo-700 font-mono font-semibold">
+                    {site.pcsPowerRatio || '1:1'}
+                  </strong>
+                  <button
+                    onClick={() => {
+                      setEditModalInitialTab('grid');
+                      setShowEditModal(true);
+                    }}
+                    className="p-0.5 rounded text-amber-600 hover:text-amber-800 hover:bg-amber-100 transition-colors opacity-70 group-hover/field:opacity-100"
+                    title="点击编辑PCS功率配比"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                  </button>
+                </span>
                 <span>
                   关联合同: <strong className="text-blue-600 font-mono font-medium">{site.contractNo}</strong>
                 </span>
@@ -215,9 +232,12 @@ export const SiteDetailView: React.FC = () => {
             {/* Action Buttons */}
             <div className="flex items-center gap-2 flex-wrap">
               <button
-                onClick={() => setShowEditModal(true)}
+                onClick={() => {
+                  setEditModalInitialTab('basic');
+                  setShowEditModal(true);
+                }}
                 className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-lg text-xs font-bold border border-amber-300 shadow-2xs transition-colors flex items-center gap-1.5"
-                title="编辑该站点台账档案：修改所属客户、运维负责人、装机容量、SLA及工程参数"
+                title="编辑该站点台账档案：修改所属客户、运维负责人、装机容量、PCS功率配比、SLA及工程参数"
               >
                 <Edit3 className="w-3.5 h-3.5 text-amber-600" />
                 <span>编辑台账信息</span>
@@ -392,6 +412,7 @@ export const SiteDetailView: React.FC = () => {
         isOpen={showEditModal}
         onClose={() => setShowEditModal(false)}
         onSave={updateSite}
+        initialTab={editModalInitialTab}
       />
     </div>
   );

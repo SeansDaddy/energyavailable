@@ -451,6 +451,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       representativeOffice: siteData.representativeOffice || '上海代表处',
       customer: siteData.customer || '中国宝武钢铁集团',
       capacityMw: siteData.capacityMw || 10.0,
+      pcsPowerRatio: siteData.pcsPowerRatio || '1:1',
       coreDeviceCount: siteData.coreDeviceCount || 6,
       redundancy: siteData.redundancy || 'N_PLUS_1',
       redundancyNotes: siteData.redundancyNotes || '标准模块化热备',

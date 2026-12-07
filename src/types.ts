@@ -8,6 +8,8 @@ export type UserRole = 'admin' | 'ops' | 'sales' | 'management';
 
 export type RedundancyLevel = 'NONE' | 'N_PLUS_1' | 'DUAL_HOT_BACKUP' | 'RING_TOPOLOGY' | 'MULTI_ACTIVE';
 
+export type PcsPowerRatio = '1:1' | '1:2' | '1:4';
+
 export interface UserProfile {
   id: string;
   name: string;
@@ -175,6 +177,7 @@ export interface Site {
   representativeOffice: string; // 代表处 (如 上海代表处、深圳代表处、西安代表处)
   customer: string; // 客户 (如 国家电网、南方电网、三峡能源、宁德时代)
   capacityMw: number; // 装机容量 MW
+  pcsPowerRatio?: PcsPowerRatio; // PCS 功率配比 (1:1 / 1:2 / 1:4)
   coreDeviceCount: number;
   redundancy: RedundancyLevel;
   redundancyNotes: string;
