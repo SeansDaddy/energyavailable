@@ -2,6 +2,7 @@ import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { Site, WorkOrder, DailySnapshot, FiveMinAvailabilityPoint } from '../../types';
 import { FiveMinAvailabilityDotsView, FiveMinTimeRangeLinkageInfo } from '../sites/FiveMinAvailabilityDotsView';
 import { DimensionEquipmentAndAlarmsSection } from './DimensionEquipmentAndAlarmsSection';
+import { AvailabilityComboChart } from './AvailabilityComboChart';
 import {
   Calendar,
   Clock,
@@ -1260,155 +1261,73 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                     <Calendar className="w-4 h-4 text-blue-600" />
-                    <span>每日可用度走势与等效中断时长分析图 ({dayStartDate} ~ {dayEndDate}，共 {dailySummary.totalDays} 天)</span>
+                    <span>每日可用度走势与等效停机时长分析图 ({dayStartDate} ~ {dayEndDate}，共 {dailySummary.totalDays} 天)</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    折线表示当日可用度 (低于SLA标红)；柱状表示当日等效停机扣减分钟数；点击任意日期点位可联动下方核心设备状态
+                    蓝线表示当日可用度（低于 SLA 节点标红）；珊瑚红柱表示当日等效停机扣减分钟数；点击任意日期可联动下方核心设备状态
                   </p>
-                </div>
-                <div className="flex items-center gap-4 text-xs">
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
-                    <span className="text-slate-600">可用度(%)</span>
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded bg-red-400/80" />
-                    <span className="text-slate-600">等效停机(min)</span>
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-0.5 bg-red-500" />
-                    <span className="text-slate-600 font-medium">SLA基线 ({site.slaThreshold}%)</span>
-                  </span>
                 </div>
               </div>
 
-              <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={filteredDailyData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                    <XAxis
-                      dataKey="date"
-                      stroke="#94a3b8"
-                      tick={{ fontSize: 11 }}
-                      tickFormatter={val => (val ? String(val).slice(5) : '')}
-                    />
-                    <YAxis
-                      yAxisId="left"
-                      domain={[96.0, 100]}
-                      stroke="#2563eb"
-                      tick={{ fontSize: 11 }}
-                      unit="%"
-                    />
-                    <YAxis
-                      yAxisId="right"
-                      orientation="right"
-                      domain={[0, 120]}
-                      stroke="#ef4444"
-                      tick={{ fontSize: 11 }}
-                      unit="m"
-                    />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (active && payload && payload.length) {
-                          const data = payload[0].payload;
-                          return (
-                            <div className="bg-white border border-slate-200 p-3 rounded-lg shadow-lg text-xs space-y-1 font-sans">
-                              <div className="font-bold text-slate-900 font-mono flex items-center justify-between gap-3">
-                                <span>{data.date}</span>
-                                <span
-                                  className={`px-1.5 py-0.2 rounded text-[10px] ${
-                                    data.isBreached
-                                      ? 'bg-red-50 text-red-700 border border-red-200'
-                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  }`}
-                                >
-                                  {data.status}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4 pt-1">
-                                <span className="text-slate-500">当日可用度:</span>
-                                <span
-                                  className={`font-mono font-bold ${
-                                    data.isBreached ? 'text-red-600' : 'text-emerald-600'
-                                  }`}
-                                >
-                                  {data.availability}%
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">等效停机扣减:</span>
-                                <span className="font-mono text-red-600 font-semibold">
-                                  {data.pcsInterruptionMins} 分钟
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">免责计划维护:</span>
-                                <span className="font-mono text-blue-600">
-                                  {data.plannedMaintenanceMins} 分钟
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">关联事件数:</span>
-                                <span className="font-mono text-slate-700">{data.eventsCount} 件</span>
-                              </div>
-                              <div className="text-[10px] text-blue-600 pt-1 border-t border-slate-100 flex items-center gap-1">
-                                <Zap className="w-3 h-3" />
-                                <span>点击可在下方联动查看该日核心设备工况</span>
-                              </div>
-                            </div>
-                          );
-                        }
-                        return null;
-                      }}
-                    />
-                    <ReferenceLine
-                      yAxisId="left"
-                      y={site.slaThreshold}
-                      stroke="#ef4444"
-                      strokeDasharray="4 4"
-                      label={{
-                        value: `SLA ${site.slaThreshold}%`,
-                        fill: '#ef4444',
-                        fontSize: 10,
-                        position: 'insideTopRight'
-                      }}
-                    />
-                    <Bar
-                      yAxisId="right"
-                      dataKey="pcsInterruptionMins"
-                      fill="#f87171"
-                      radius={[3, 3, 0, 0]}
-                      maxBarSize={16}
-                      opacity={0.8}
-                    />
-                    <Line
-                      yAxisId="left"
-                      type="monotone"
-                      dataKey="availability"
-                      stroke="#2563eb"
-                      strokeWidth={2.5}
-                      dot={props => {
-                        const { cx, cy, payload } = props;
-                        const isBreach = payload.availability < site.slaThreshold;
-                        const isCur = selectedDailyDate ? payload.date === selectedDailyDate : payload.date === activeDate;
-                        return (
-                          <circle
-                            key={payload.date}
-                            cx={cx}
-                            cy={cy}
-                            r={isCur ? 6.5 : isBreach ? 4.5 : 3.5}
-                            fill={isBreach ? '#ef4444' : isCur ? '#1d4ed8' : '#2563eb'}
-                            stroke={isCur ? '#ffffff' : 'none'}
-                            strokeWidth={isCur ? 2.5 : 0}
-                            className="cursor-pointer hover:scale-125 transition-transform"
-                            onClick={() => handleSelectDailyRowOrDot(payload.date)}
-                          />
-                        );
-                      }}
-                    />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              </div>
+              <AvailabilityComboChart
+                data={filteredDailyData.map(d => ({
+                  key: d.date,
+                  availability: d.availability,
+                  durationValue: d.pcsInterruptionMins,
+                  isBreached: d.isBreached,
+                  raw: d
+                }))}
+                slaThreshold={site.slaThreshold}
+                durationUnit="min"
+                durationLabel="等效停机"
+                availabilityLabel="当日可用度"
+                selectedKey={selectedDailyDate || activeDate}
+                onSelectKey={handleSelectDailyRowOrDot}
+                xTickFormatter={val => (val ? String(val).slice(5) : '')}
+                maxBarSize={18}
+                renderTooltip={data => (
+                  <div className="bg-white border border-slate-200 p-3 rounded-lg shadow-lg text-xs space-y-1 font-sans">
+                    <div className="font-bold text-slate-900 font-mono flex items-center justify-between gap-3">
+                      <span>{data.date}</span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded text-[10px] ${
+                          data.isBreached
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        }`}
+                      >
+                        {data.status}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 pt-1">
+                      <span className="text-slate-500">当日可用度:</span>
+                      <span className={`font-mono font-bold ${data.isBreached ? 'text-red-600' : 'text-blue-700'}`}>
+                        {data.availability}%
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">等效停机扣减:</span>
+                      <span className="font-mono text-red-600 font-semibold">
+                        {data.pcsInterruptionMins} 分钟
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">免责计划维护:</span>
+                      <span className="font-mono text-blue-600">
+                        {data.plannedMaintenanceMins} 分钟
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">关联事件数:</span>
+                      <span className="font-mono text-slate-700">{data.eventsCount} 件</span>
+                    </div>
+                    <div className="text-[10px] text-blue-600 pt-1 border-t border-slate-100 flex items-center gap-1">
+                      <Zap className="w-3 h-3" />
+                      <span>点击可在下方联动查看该日核心设备工况</span>
+                    </div>
+                  </div>
+                )}
+              />
             </div>
           )}
 
@@ -1786,141 +1705,73 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-100">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <CalendarDays className="w-4 h-4 text-indigo-600" />
-                    <span>周可用度走势与等效停机分析图 ({weekStart} ~ {weekEnd}，共 {weeklySummary.totalWeeks} 周)</span>
+                    <CalendarDays className="w-4 h-4 text-blue-600" />
+                    <span>周可用度走势与等效停机时长分析图 ({weekStart} ~ {weekEnd}，共 {weeklySummary.totalWeeks} 周)</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    柱状为每周平均可用度；次轴折线为当周累计停机时长；点击柱状或图例可联动下方核心设备状态
+                    蓝线表示周平均可用度（低于 SLA 节点标红）；珊瑚红柱表示当周累计等效停机分钟数；点击任意周可联动下方核心设备状态
                   </p>
-                </div>
-                <div className="flex items-center gap-4 text-xs">
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded bg-blue-600" />
-                    <span className="text-slate-600">周可用度(%)</span>
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
-                    <span className="text-slate-600">周停机时长(min)</span>
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-0.5 bg-red-500" />
-                    <span className="text-slate-600 font-medium">SLA基线 ({site.slaThreshold}%)</span>
-                  </span>
                 </div>
               </div>
 
-              <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart
-                    data={filteredWeeklyData}
-                    onClick={(state: any) => {
-                      if (state && state.activePayload && state.activePayload.length > 0) {
-                        handleSelectWeeklyRowOrBar(state.activePayload[0].payload.weekNo);
-                      }
-                    }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                    <XAxis dataKey="weekNo" stroke="#94a3b8" tick={{ fontSize: 11 }} />
-                    <YAxis
-                      yAxisId="left"
-                      domain={[97.0, 100]}
-                      stroke="#2563eb"
-                      tick={{ fontSize: 11 }}
-                      unit="%"
-                    />
-                    <YAxis
-                      yAxisId="right"
-                      orientation="right"
-                      domain={[0, 150]}
-                      stroke="#ef4444"
-                      tick={{ fontSize: 11 }}
-                      unit="m"
-                    />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (active && payload && payload.length) {
-                          const data = payload[0].payload;
-                          return (
-                            <div className="bg-white border border-slate-200 p-3 rounded-lg shadow-lg text-xs space-y-1 font-sans">
-                              <div className="font-bold text-slate-900 font-mono flex items-center justify-between gap-3">
-                                <span>{data.label}</span>
-                                <span
-                                  className={`px-1.5 py-0.2 rounded text-[10px] ${
-                                    data.isBreached
-                                      ? 'bg-red-50 text-red-700 border border-red-200'
-                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  }`}
-                                >
-                                  {data.status}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4 pt-1">
-                                <span className="text-slate-500">周平均可用度:</span>
-                                <span
-                                  className={`font-mono font-bold ${
-                                    data.isBreached ? 'text-red-600' : 'text-emerald-600'
-                                  }`}
-                                >
-                                  {data.avgAvailability}%
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">当周等效中断:</span>
-                                <span className="font-mono text-red-600 font-semibold">
-                                  {data.interruptionMins} 分钟
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">免责计划维护:</span>
-                                <span className="font-mono text-blue-600">
-                                  {data.maintenanceMins} 分钟
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">当周故障事件:</span>
-                                <span className="font-mono text-slate-700">{data.totalEvents} 项</span>
-                              </div>
-                              <div className="text-[10px] text-indigo-600 pt-1 border-t border-slate-100 flex items-center gap-1">
-                                <Zap className="w-3 h-3" />
-                                <span>点击该周可在下方联动查看该周设备状态</span>
-                              </div>
-                            </div>
-                          );
-                        }
-                        return null;
-                      }}
-                    />
-                    <ReferenceLine
-                      yAxisId="left"
-                      y={site.slaThreshold}
-                      stroke="#ef4444"
-                      strokeDasharray="4 4"
-                      label={{
-                        value: `SLA ${site.slaThreshold}%`,
-                        fill: '#ef4444',
-                        fontSize: 10,
-                        position: 'insideTopRight'
-                      }}
-                    />
-                    <Bar
-                      yAxisId="left"
-                      dataKey="avgAvailability"
-                      fill="#3b82f6"
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={48}
-                      className="cursor-pointer"
-                    />
-                    <Line
-                      yAxisId="right"
-                      type="monotone"
-                      dataKey="interruptionMins"
-                      stroke="#ef4444"
-                      strokeWidth={2.5}
-                      dot={{ r: 4, fill: '#ef4444', strokeWidth: 1, stroke: '#ffffff' }}
-                    />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              </div>
+              <AvailabilityComboChart
+                data={filteredWeeklyData.map(w => ({
+                  key: w.weekNo,
+                  availability: w.avgAvailability,
+                  durationValue: w.interruptionMins,
+                  isBreached: w.isBreached,
+                  raw: w
+                }))}
+                slaThreshold={site.slaThreshold}
+                durationUnit="min"
+                durationLabel="等效停机"
+                availabilityLabel="周可用度"
+                selectedKey={selectedWeekNo}
+                onSelectKey={handleSelectWeeklyRowOrBar}
+                maxBarSize={36}
+                renderTooltip={data => (
+                  <div className="bg-white border border-slate-200 p-3 rounded-lg shadow-lg text-xs space-y-1 font-sans">
+                    <div className="font-bold text-slate-900 font-mono flex items-center justify-between gap-3">
+                      <span>{data.label}</span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded text-[10px] ${
+                          data.isBreached
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        }`}
+                      >
+                        {data.status}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 pt-1">
+                      <span className="text-slate-500">周平均可用度:</span>
+                      <span className={`font-mono font-bold ${data.isBreached ? 'text-red-600' : 'text-blue-700'}`}>
+                        {data.avgAvailability}%
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">当周等效中断:</span>
+                      <span className="font-mono text-red-600 font-semibold">
+                        {data.interruptionMins} 分钟
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">免责计划维护:</span>
+                      <span className="font-mono text-blue-600">
+                        {data.maintenanceMins} 分钟
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">当周故障事件:</span>
+                      <span className="font-mono text-slate-700">{data.totalEvents} 项</span>
+                    </div>
+                    <div className="text-[10px] text-blue-600 pt-1 border-t border-slate-100 flex items-center gap-1">
+                      <Zap className="w-3 h-3" />
+                      <span>点击该周可在下方联动查看该周设备状态</span>
+                    </div>
+                  </div>
+                )}
+              />
             </div>
           )}
 
@@ -2306,143 +2157,75 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-100">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <CalendarRange className="w-4 h-4 text-emerald-600" />
-                    <span>月度可用度履约走势与停运损失图 ({monthStart} ~ {monthEnd}，共 {monthlySummary.totalMonths} 个月)</span>
+                    <CalendarRange className="w-4 h-4 text-blue-600" />
+                    <span>月度可用度走势与等效停机时长分析图 ({monthStart} ~ {monthEnd}，共 {monthlySummary.totalMonths} 个月)</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    各月结算可用度柱状走势；红虚线为合同 SLA {site.slaThreshold}% 履约红线；点击柱状可在下方联动展示该月设备状态
+                    蓝线表示月度结算可用度（低于 SLA 节点标红）；珊瑚红柱表示当月累计等效停机分钟数；点击任意月份可联动下方核心设备状态
                   </p>
-                </div>
-                <div className="flex items-center gap-4 text-xs">
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded bg-emerald-600" />
-                    <span className="text-slate-600">月度可用度(%)</span>
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
-                    <span className="text-slate-600">等效停机(min)</span>
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-0.5 bg-red-500" />
-                    <span className="text-slate-600 font-medium">SLA基线 ({site.slaThreshold}%)</span>
-                  </span>
                 </div>
               </div>
 
-              <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart
-                    data={filteredMonthlyData}
-                    onClick={(state: any) => {
-                      if (state && state.activePayload && state.activePayload.length > 0) {
-                        handleSelectMonthlyRowOrBar(state.activePayload[0].payload.month);
-                      }
-                    }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                    <XAxis dataKey="month" stroke="#94a3b8" tick={{ fontSize: 11 }} />
-                    <YAxis
-                      yAxisId="left"
-                      domain={[99.0, 100]}
-                      stroke="#059669"
-                      tick={{ fontSize: 11 }}
-                      unit="%"
-                    />
-                    <YAxis
-                      yAxisId="right"
-                      orientation="right"
-                      domain={[0, 240]}
-                      stroke="#ef4444"
-                      tick={{ fontSize: 11 }}
-                      unit="m"
-                    />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (active && payload && payload.length) {
-                          const data = payload[0].payload;
-                          return (
-                            <div className="bg-white border border-slate-200 p-3 rounded-lg shadow-lg text-xs space-y-1 font-sans">
-                              <div className="font-bold text-slate-900 font-mono flex items-center justify-between gap-3">
-                                <span>{data.label}</span>
-                                <span
-                                  className={`px-1.5 py-0.2 rounded text-[10px] ${
-                                    data.isBreached
-                                      ? 'bg-red-50 text-red-700 border border-red-200'
-                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  }`}
-                                >
-                                  {data.status}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4 pt-1">
-                                <span className="text-slate-500">月度可用度:</span>
-                                <span
-                                  className={`font-mono font-bold ${
-                                    data.isBreached ? 'text-red-600' : 'text-emerald-600'
-                                  }`}
-                                >
-                                  {data.availability}%
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">等效中断扣减:</span>
-                                <span className="font-mono text-red-600 font-semibold">
-                                  {data.interruptionMins} 分钟
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">免责计划维护:</span>
-                                <span className="font-mono text-blue-600">
-                                  {data.maintenanceMins} 分钟
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">预估违约扣款:</span>
-                                <span className="font-mono text-amber-600">
-                                  {data.penaltyAmount > 0 ? `¥${data.penaltyAmount.toLocaleString()}` : '无'}
-                                </span>
-                              </div>
-                              <div className="text-[10px] text-emerald-600 pt-1 border-t border-slate-100 flex items-center gap-1">
-                                <Zap className="w-3 h-3" />
-                                <span>点击该月可在下方联动查看该月核心设备状态</span>
-                              </div>
-                            </div>
-                          );
-                        }
-                        return null;
-                      }}
-                    />
-                    <ReferenceLine
-                      yAxisId="left"
-                      y={site.slaThreshold}
-                      stroke="#ef4444"
-                      strokeDasharray="4 4"
-                      label={{
-                        value: `SLA ${site.slaThreshold}%`,
-                        fill: '#ef4444',
-                        fontSize: 10,
-                        position: 'insideTopRight'
-                      }}
-                    />
-                    <Bar
-                      yAxisId="left"
-                      dataKey="availability"
-                      fill="#10b981"
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={48}
-                      className="cursor-pointer"
-                    />
-                    <Line
-                      yAxisId="right"
-                      type="monotone"
-                      dataKey="interruptionMins"
-                      stroke="#ef4444"
-                      strokeWidth={2.5}
-                      dot={{ r: 4, fill: '#ef4444', strokeWidth: 1, stroke: '#ffffff' }}
-                    />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              </div>
+              <AvailabilityComboChart
+                data={filteredMonthlyData.map(m => ({
+                  key: m.month,
+                  availability: m.availability,
+                  durationValue: m.interruptionMins,
+                  isBreached: m.isBreached,
+                  raw: m
+                }))}
+                slaThreshold={site.slaThreshold}
+                durationUnit="min"
+                durationLabel="等效停机"
+                availabilityLabel="月度可用度"
+                selectedKey={selectedMonth}
+                onSelectKey={handleSelectMonthlyRowOrBar}
+                maxBarSize={30}
+                renderTooltip={data => (
+                  <div className="bg-white border border-slate-200 p-3 rounded-lg shadow-lg text-xs space-y-1 font-sans">
+                    <div className="font-bold text-slate-900 font-mono flex items-center justify-between gap-3">
+                      <span>{data.label}</span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded text-[10px] ${
+                          data.isBreached
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        }`}
+                      >
+                        {data.status}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 pt-1">
+                      <span className="text-slate-500">月度可用度:</span>
+                      <span className={`font-mono font-bold ${data.isBreached ? 'text-red-600' : 'text-blue-700'}`}>
+                        {data.availability}%
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">等效中断扣减:</span>
+                      <span className="font-mono text-red-600 font-semibold">
+                        {data.interruptionMins} 分钟
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">免责计划维护:</span>
+                      <span className="font-mono text-blue-600">
+                        {data.maintenanceMins} 分钟
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">预估违约扣款:</span>
+                      <span className="font-mono text-amber-600">
+                        {data.penaltyAmount > 0 ? `¥${data.penaltyAmount.toLocaleString()}` : '无'}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-blue-600 pt-1 border-t border-slate-100 flex items-center gap-1">
+                      <Zap className="w-3 h-3" />
+                      <span>点击该月可在下方联动查看该月核心设备状态</span>
+                    </div>
+                  </div>
+                )}
+              />
             </div>
           )}
 
@@ -2845,157 +2628,85 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-100">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <Layers className="w-4 h-4 text-purple-600" />
-                    <span>历年可用度履约走势与停运损失时长分析图 ({yearStart} ~ {yearEnd}，共 {yearlySummary.totalYears} 个年度)</span>
+                    <Layers className="w-4 h-4 text-blue-600" />
+                    <span>历年可用度走势与等效停机时长分析图 ({yearStart} ~ {yearEnd}，共 {yearlySummary.totalYears} 个年度)</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    柱状为年度结算可用度；次轴折线为当年度累计等效停运小时数；点击柱状可在下方联动展示该年设备工况
+                    蓝线表示年度结算可用度（低于 SLA 节点标红）；珊瑚红柱表示当年度累计等效停机小时数；点击任意年度可联动下方核心设备工况
                   </p>
-                </div>
-                <div className="flex items-center gap-4 text-xs">
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded bg-purple-600" />
-                    <span className="text-slate-600">年度可用度(%)</span>
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                    <span className="text-slate-600">停运时长(小时)</span>
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-0.5 bg-red-500" />
-                    <span className="text-slate-600 font-medium">SLA基线 ({site.slaThreshold}%)</span>
-                  </span>
                 </div>
               </div>
 
-              <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart
-                    data={filteredYearlyData}
-                    onClick={(state: any) => {
-                      if (state && state.activePayload && state.activePayload.length > 0) {
-                        handleSelectYearlyRowOrBar(state.activePayload[0].payload.year);
-                      }
-                    }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                    <XAxis dataKey="year" stroke="#94a3b8" tick={{ fontSize: 11 }} />
-                    <YAxis
-                      yAxisId="left"
-                      domain={[98.5, 100]}
-                      stroke="#7c3aed"
-                      tick={{ fontSize: 11 }}
-                      unit="%"
-                    />
-                    <YAxis
-                      yAxisId="right"
-                      orientation="right"
-                      domain={[0, 'auto']}
-                      stroke="#f59e0b"
-                      tick={{ fontSize: 11 }}
-                      unit="h"
-                    />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (active && payload && payload.length) {
-                          const data = payload[0].payload;
-                          return (
-                            <div className="bg-white border border-slate-200 p-3 rounded-lg shadow-lg text-xs space-y-1 font-sans">
-                              <div className="font-bold text-slate-900 font-mono flex items-center justify-between gap-3">
-                                <span>{data.label}</span>
-                                <span
-                                  className={`px-1.5 py-0.2 rounded text-[10px] ${
-                                    data.isBreached
-                                      ? 'bg-red-50 text-red-700 border border-red-200'
-                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  }`}
-                                >
-                                  {data.status}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4 pt-1">
-                                <span className="text-slate-500">年度可用度:</span>
-                                <span
-                                  className={`font-mono font-bold ${
-                                    data.isBreached ? 'text-red-600' : 'text-purple-600'
-                                  }`}
-                                >
-                                  {data.availability}%
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">SLA偏差 (Gap):</span>
-                                <span
-                                  className={`font-mono font-semibold ${
-                                    data.gap >= 0 ? 'text-emerald-600' : 'text-red-600'
-                                  }`}
-                                >
-                                  {data.gap >= 0 ? `+${data.gap}%` : `${data.gap}%`}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">等效停运扣减:</span>
-                                <span className="font-mono text-amber-600 font-semibold">
-                                  {data.interruptionHours} 小时 ({data.interruptionMins} min)
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">免责维护时长:</span>
-                                <span className="font-mono text-blue-600">
-                                  {data.maintenanceHours} 小时
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">年度考核罚则:</span>
-                                <span className="font-mono text-red-600 font-semibold">
-                                  {data.penaltyAmount > 0 ? `¥${data.penaltyAmount.toLocaleString()}` : '¥0'}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-slate-500">核销审计状态:</span>
-                                <span className="font-mono text-slate-700">{data.settlementStatus}</span>
-                              </div>
-                              <div className="text-[10px] text-purple-600 pt-1 border-t border-slate-100 flex items-center gap-1">
-                                <Zap className="w-3 h-3" />
-                                <span>点击该年度可在下方联动查看该年度核心设备状态</span>
-                              </div>
-                            </div>
-                          );
-                        }
-                        return null;
-                      }}
-                    />
-                    <ReferenceLine
-                      yAxisId="left"
-                      y={site.slaThreshold}
-                      stroke="#ef4444"
-                      strokeDasharray="4 4"
-                      label={{
-                        value: `SLA ${site.slaThreshold}%`,
-                        fill: '#ef4444',
-                        fontSize: 10,
-                        position: 'insideTopRight'
-                      }}
-                    />
-                    <Bar
-                      yAxisId="left"
-                      dataKey="availability"
-                      fill="#8b5cf6"
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={52}
-                      className="cursor-pointer"
-                    />
-                    <Line
-                      yAxisId="right"
-                      type="monotone"
-                      dataKey="interruptionHours"
-                      stroke="#f59e0b"
-                      strokeWidth={2.5}
-                      dot={{ r: 4, fill: '#f59e0b', strokeWidth: 1, stroke: '#ffffff' }}
-                    />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              </div>
+              <AvailabilityComboChart
+                data={filteredYearlyData.map(y => ({
+                  key: y.year,
+                  availability: y.availability,
+                  durationValue: y.interruptionHours,
+                  isBreached: y.isBreached,
+                  raw: y
+                }))}
+                slaThreshold={site.slaThreshold}
+                durationUnit="h"
+                durationLabel="等效停机"
+                availabilityLabel="年度可用度"
+                selectedKey={selectedYear}
+                onSelectKey={handleSelectYearlyRowOrBar}
+                maxBarSize={40}
+                renderTooltip={data => (
+                  <div className="bg-white border border-slate-200 p-3 rounded-lg shadow-lg text-xs space-y-1 font-sans">
+                    <div className="font-bold text-slate-900 font-mono flex items-center justify-between gap-3">
+                      <span>{data.label}</span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded text-[10px] ${
+                          data.isBreached
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        }`}
+                      >
+                        {data.status}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4 pt-1">
+                      <span className="text-slate-500">年度可用度:</span>
+                      <span className={`font-mono font-bold ${data.isBreached ? 'text-red-600' : 'text-blue-700'}`}>
+                        {data.availability}%
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">SLA偏差 (Gap):</span>
+                      <span className={`font-mono font-semibold ${data.gap >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                        {data.gap >= 0 ? `+${data.gap}%` : `${data.gap}%`}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">等效停运扣减:</span>
+                      <span className="font-mono text-red-600 font-semibold">
+                        {data.interruptionHours} 小时 ({data.interruptionMins} min)
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">免责维护时长:</span>
+                      <span className="font-mono text-blue-600">
+                        {data.maintenanceHours} 小时
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">年度考核罚则:</span>
+                      <span className="font-mono text-red-600 font-semibold">
+                        {data.penaltyAmount > 0 ? `¥${data.penaltyAmount.toLocaleString()}` : '¥0'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-500">核销审计状态:</span>
+                      <span className="font-mono text-slate-700">{data.settlementStatus}</span>
+                    </div>
+                    <div className="text-[10px] text-blue-600 pt-1 border-t border-slate-100 flex items-center gap-1">
+                      <Zap className="w-3 h-3" />
+                      <span>点击该年度可在下方联动查看该年度核心设备状态</span>
+                    </div>
+                  </div>
+                )}
+              />
             </div>
           )}
 

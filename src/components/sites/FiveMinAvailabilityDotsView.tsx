@@ -22,15 +22,14 @@ import {
 import {
   ResponsiveContainer,
   ComposedChart,
+  Bar,
   Line,
   XAxis,
   YAxis,
   Tooltip,
   CartesianGrid,
   ReferenceLine,
-  ReferenceArea,
-  Area,
-  Dot
+  ReferenceArea
 } from 'recharts';
 
 export interface FiveMinTimeRangeLinkageInfo {
@@ -698,59 +697,83 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
           </div>
         )}
 
-        {/* Legend */}
-        <div className="flex items-center justify-between text-[11px] text-slate-500">
-          <div className="flex items-center gap-3.5 flex-wrap">
-            <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-              <span>正常运行 (100%)</span>
+        {/* Legend (Unified dual-axis standard) */}
+        <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-600">
+          <div className="flex items-center gap-x-4 gap-y-1 flex-wrap">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-0.5 bg-blue-600" />
+              <span>可用度走势 (%) · 左轴</span>
             </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
-              <span>故障中断 (0%)</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-xs bg-red-400/75" />
+              <span>等效停机 (min) · 右轴</span>
             </span>
-            <span className="flex items-center gap-1.5 font-medium text-cyan-800">
-              <span className="w-2.5 h-2.5 rounded-full bg-cyan-500" />
-              <span>ECO外因停机打点 (免责)</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span>正常 (100%)</span>
             </span>
-
-            <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-0.5 bg-red-500" />
-              <span>SLA 合同基线 ({site.slaThreshold}%)</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-red-600" />
+              <span>故障中断</span>
             </span>
-
+            <span className="inline-flex items-center gap-1.5 font-medium text-cyan-800">
+              <span className="w-2 h-2 rounded-full bg-cyan-500" />
+              <span>ECO外因停机 (免责)</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3.5 border-t border-dashed border-red-600" />
+              <span>SLA 基线 ({site.slaThreshold}%)</span>
+            </span>
           </div>
 
-          <span className="font-mono text-slate-400">
-            间隔: 5分钟/点 · 采样精度 99.9%
+          <span className="font-mono tabular-nums text-slate-400">
+            间隔: 5分钟/点
           </span>
         </div>
 
         {/* Recharts 5-Min Canvas */}
-        <div className="h-64 w-full bg-slate-50/40 rounded-lg p-2 border border-slate-100">
+        <div className="h-72 w-full bg-slate-50/40 rounded-lg p-2 border border-slate-100">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart
               data={chartPoints}
-              margin={{ top: 10, right: 30, left: -10, bottom: 5 }}
+              margin={{ top: 12, right: 16, left: -4, bottom: 4 }}
               onClick={(e: any) => {
                 if (e && e.activePayload && e.activePayload[0]) {
                   handleSelectPointIndex(e.activePayload[0].payload.index);
                 }
               }}
             >
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
               <XAxis
                 dataKey="time"
-                stroke="#94a3b8"
+                stroke="#64748b"
                 tick={{ fontSize: 10 }}
+                tickLine={false}
+                axisLine={{ stroke: '#cbd5e1' }}
                 interval={Math.max(1, Math.floor(chartPoints.length / 16))}
               />
               <YAxis
+                yAxisId="left"
                 domain={[0, 105]}
-                ticks={[0, 25, 50, 75, 90, 100]}
-                stroke="#94a3b8"
-                tick={{ fontSize: 10 }}
+                ticks={[0, 25, 50, 75, 100]}
+                stroke="#2563eb"
+                tick={{ fontSize: 10, fill: '#1d4ed8' }}
+                tickLine={false}
+                axisLine={false}
                 unit="%"
+                width={48}
+              />
+              <YAxis
+                yAxisId="right"
+                orientation="right"
+                domain={[0, 6]}
+                ticks={[0, 2, 4, 5]}
+                stroke="#e11d48"
+                tick={{ fontSize: 10, fill: '#be123c' }}
+                tickLine={false}
+                axisLine={false}
+                unit="m"
+                width={38}
               />
               <Tooltip
                 content={({ active, payload }) => {
@@ -831,14 +854,17 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
               />
 
               <ReferenceLine
+                yAxisId="left"
                 y={site.slaThreshold}
-                stroke="#ef4444"
-                strokeDasharray="4 4"
+                stroke="#dc2626"
+                strokeDasharray="5 4"
+                strokeWidth={1.5}
                 label={{
                   value: `SLA ${site.slaThreshold}%`,
-                  fill: '#ef4444',
+                  fill: '#dc2626',
                   fontSize: 10,
-                  position: 'right'
+                  fontWeight: 600,
+                  position: 'insideTopRight'
                 }}
               />
 
@@ -846,6 +872,7 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
               {ecoTimeBounds && (
                 <ReferenceArea
                   {...({
+                    yAxisId: 'left',
                     x1: ecoTimeBounds.startTime,
                     x2: ecoTimeBounds.endTime,
                     y1: 0,
@@ -858,21 +885,33 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
                 />
               )}
 
+              {/* Equivalent Interruption Duration Bars (Right Y-axis, starts from 0) */}
+              <Bar
+                yAxisId="right"
+                dataKey="interruptionMins"
+                name="等效停机 (min)"
+                fill="#f87171"
+                fillOpacity={0.62}
+                radius={[2, 2, 0, 0]}
+                maxBarSize={10}
+              />
 
-
-              {/* Instant 5-Min Point Step Line */}
+              {/* Instant 5-Min Availability Step Line (Left Y-axis) */}
               <Line
+                yAxisId="left"
                 type="stepAfter"
                 dataKey="availability"
+                name="点位可用度 (%)"
                 stroke="#2563eb"
                 strokeWidth={2}
                 dot={props => {
                   const { cx, cy, payload } = props;
+                  if (cx == null || cy == null) return <g key={payload.time} />;
                   const isSelected = selectedPointIndex === payload.index;
                   let color = '#10b981';
-                  if (payload.status === 'FAULT_TRIP') color = '#ef4444';
+                  if (payload.status === 'FAULT_TRIP') color = '#dc2626';
                   else if (payload.isEco) color = '#06b6d4';
-                  else if (payload.status === 'WORKORDER_ACTIVE') color = payload.interruptionMins > 0 ? '#ef4444' : '#10b981';
+                  else if (payload.status === 'WORKORDER_ACTIVE') color = payload.interruptionMins > 0 ? '#dc2626' : '#10b981';
                   else if (payload.status === 'MAINTENANCE') color = '#3b82f6';
 
                   return (
@@ -880,7 +919,7 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
                       key={payload.time}
                       cx={cx}
                       cy={cy}
-                      r={isSelected ? 6 : payload.hasFaultEvent ? 5 : 2.5}
+                      r={isSelected ? 6 : payload.hasFaultEvent ? 4.5 : 2.5}
                       fill={color}
                       stroke={isSelected ? '#ffffff' : 'none'}
                       strokeWidth={isSelected ? 2 : 0}
