@@ -54,13 +54,8 @@ export const Header: React.FC = () => {
       <div className="flex items-center gap-5">
         <div 
           className="flex items-center gap-2.5 cursor-pointer" 
-          onClick={() => {
-            if (currentDomain === 'station') {
-              setActiveTab('workbench');
-            } else {
-              setActiveTab('opportunity_mining');
-            }
-          }}
+          onClick={() => setActiveTab('home')}
+          title="返回专业服务全景首页"
         >
           <div>
             <div className="text-sm font-bold tracking-tight text-slate-900 flex items-center gap-2">

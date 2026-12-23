@@ -16,7 +16,8 @@ import {
   ShieldCheck,
   Target,
   BookOpen,
-  SunMedium
+  SunMedium,
+  Home
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
@@ -225,17 +226,35 @@ export const Sidebar: React.FC = () => {
     <aside className="w-64 bg-[#0a192f] border-r border-slate-800/80 flex flex-col justify-between shrink-0 select-none shadow-xl z-20">
       <div className="py-3 px-3 space-y-2 overflow-y-auto">
         {/* Brand Header inside Sidebar */}
-        <div className="px-3 py-2 border-b border-white/10 mb-2 flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-lg bg-blue-600 flex items-center justify-center text-white font-bold text-xs shadow-sm">
+        <div
+          onClick={() => setActiveTab('home')}
+          title="返回专业服务全景首页"
+          className="px-3 py-2 border-b border-white/10 mb-2 flex items-center gap-2.5 cursor-pointer hover:bg-white/5 rounded-lg transition-colors"
+        >
+          <div className="w-7 h-7 rounded-lg bg-blue-600 flex items-center justify-center text-white font-bold text-xs shadow-sm shrink-0">
             <Radio className="w-4 h-4" />
           </div>
-          <div>
-            <div className="text-xs font-bold text-white tracking-tight">专业服务运营平台</div>
-            <div className="text-[9px] text-blue-400 font-mono tracking-wider">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-white tracking-tight truncate">专业服务运营平台</div>
+            <div className="text-[9px] text-blue-400 font-mono tracking-wider truncate">
               {domainSubtitles[currentDomain] || 'PROFESSIONAL OPERATIONS'}
             </div>
           </div>
         </div>
+
+        {/* 返回全景首页入口 */}
+        <button
+          id="sidebar-nav-home"
+          onClick={() => setActiveTab('home')}
+          className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-200 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5">
+            <Home className="w-4 h-4 text-blue-400" />
+            <span className="font-semibold text-xs">服务全景首页</span>
+          </div>
+          <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
+        </button>
+        <div className="my-1.5 border-b border-white/10" />
 
         {/* 仅在电站领域显示工作台驾驶舱 */}
         {currentDomain === 'station' && (

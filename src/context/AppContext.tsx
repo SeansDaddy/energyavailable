@@ -52,6 +52,7 @@ import { INITIAL_REPORT_CENTER_DATA } from '../mock/initialReportCenterData';
 export type PlatformDomain = 'station' | 'data_center' | 'distributed_pv_storage';
 
 export type NavigationTab =
+  | 'home'
   | 'login'
   | 'workbench'
   | 'sites'
@@ -85,6 +86,7 @@ export interface ReliabilityWeights {
 interface AppContextType {
   currentDomain: PlatformDomain;
   setCurrentDomain: (domain: PlatformDomain) => void;
+  navigateToService: (domain: PlatformDomain, tab: NavigationTab) => void;
   activeTab: NavigationTab;
   setActiveTab: (tab: NavigationTab) => void;
   currentUser: UserProfile;
@@ -245,7 +247,7 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [currentDomain, setCurrentDomainState] = useState<PlatformDomain>('station');
-  const [activeTab, setActiveTab] = useState<NavigationTab>('workbench');
+  const [activeTab, setActiveTab] = useState<NavigationTab>('home');
 
   const setCurrentDomain = (domain: PlatformDomain) => {
     setCurrentDomainState(domain);
@@ -262,6 +264,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setActiveTab('workbench');
       }
     }
+  };
+
+  const navigateToService = (domain: PlatformDomain, tab: NavigationTab) => {
+    setCurrentDomainState(domain);
+    if (tab === 'performance_evaluation') {
+      setPerformanceDetailSiteId(null);
+    } else if (tab === 'flexible_warranty') {
+      setFlexibleWarrantyDetailSiteId(null);
+    }
+    setActiveTab(tab);
   };
   const [currentUser, setCurrentUser] = useState<UserProfile>(CURRENT_USERS[0]);
   const [selectedSiteId, setSelectedSiteId] = useState<string>('site-001');
@@ -1762,6 +1774,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       value={{
         currentDomain,
         setCurrentDomain,
+        navigateToService,
         activeTab,
         setActiveTab,
         currentUser,

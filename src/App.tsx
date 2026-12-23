@@ -2,6 +2,7 @@ import React from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
+import { HomePanoramaView } from './components/home/HomePanoramaView';
 import { WorkbenchView } from './components/workbench/WorkbenchView';
 import { SitesView } from './components/sites/SitesView';
 import { SiteDetailView } from './components/sites/SiteDetailView';
@@ -26,6 +27,15 @@ import { AiAssistantDrawer } from './components/ai/AiAssistantDrawer';
 
 const MainLayout: React.FC = () => {
   const { activeTab } = useApp();
+
+  if (activeTab === 'home') {
+    return (
+      <div className="min-h-screen w-full bg-[#f4f6f9] text-slate-800 font-sans relative">
+        <HomePanoramaView />
+        <AiAssistantDrawer />
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen w-full bg-[#f0f2f5] text-slate-800 overflow-hidden font-sans select-none relative">
