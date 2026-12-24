@@ -47,8 +47,10 @@ import {
   TrendingUp,
   BatteryCharging,
   Clock,
-  ArrowUpRight
+  ArrowUpRight,
+  Box
 } from 'lucide-react';
+import { SiteCoreTopology3D } from './SiteCoreTopology3D';
 
 interface PowerTopologyStudioProps {
   site: Site;
@@ -77,6 +79,8 @@ export const PowerTopologyStudio: React.FC<PowerTopologyStudioProps> = ({
     }
   }, [site.id, site.powerTopology]);
 
+  // 视图模式：默认 3D 数字孪生，支持切换至 2D 平面编辑画布
+  const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
   // 编辑态开关
   const [isEditMode, setIsEditMode] = useState(false);
   // 画布缩放比例 (0.6 ~ 1.5)
@@ -456,11 +460,45 @@ export const PowerTopologyStudio: React.FC<PowerTopologyStudioProps> = ({
             </div>
           )}
 
+          {!isEditMode && (
+            <div className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => setViewMode('3d')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                  viewMode === '3d'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="使用 3D 数字孪生方式展示核心设备拓扑"
+              >
+                <Box className="w-3.5 h-3.5" />
+                <span>3D 数字孪生</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('2d')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                  viewMode === '2d'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="切换至 2D 平面功率拓扑图"
+              >
+                <Network className="w-3.5 h-3.5" />
+                <span>2D 电气图</span>
+              </button>
+            </div>
+          )}
+
           {!isEditMode ? (
             <button
               id="btn-enter-topo-edit"
-              onClick={() => setIsEditMode(true)}
-              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold shadow-xs flex items-center gap-1.5 transition-colors"
+              onClick={() => {
+                setViewMode('2d');
+                setIsEditMode(true);
+              }}
+              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Edit3 className="w-3.5 h-3.5" />
               <span>进入手工拓扑编辑器</span>
@@ -570,7 +608,18 @@ export const PowerTopologyStudio: React.FC<PowerTopologyStudioProps> = ({
         </div>
       </div>
 
-      {/* Main Studio Area */}
+      {/* Main Studio Area: 3D Digital Twin (default) or 2D Drag & Drop Canvas */}
+      {viewMode === '3d' && !isEditMode ? (
+        <SiteCoreTopology3D
+          site={site}
+          topology={topology}
+          onSelectDevice={onSelectDevice}
+          onOpenEditor={() => {
+            setViewMode('2d');
+            setIsEditMode(true);
+          }}
+        />
+      ) : (
       <div className="bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden flex flex-col lg:flex-row h-[750px]">
         {/* Left Side: Palette (Only in Edit Mode) */}
         {isEditMode && (
@@ -1594,6 +1643,7 @@ export const PowerTopologyStudio: React.FC<PowerTopologyStudioProps> = ({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };

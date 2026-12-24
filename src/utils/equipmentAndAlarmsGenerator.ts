@@ -30,6 +30,45 @@ export interface AvailabilityAlarmItem {
   actionTaken?: string;
 }
 
+export interface EssPackItem {
+  id: string;
+  packCode: string;
+  packName: string;
+  clusterCode: string;
+  essCode: string;
+  model: string;
+  cellSpec: string;
+  voltageV: number;
+  maxTempC: number;
+  minTempC: number;
+  socPct: number;
+  sohPct: number;
+  deltaMv: number;
+  status: 'NORMAL' | 'WARNING' | 'FAULT' | 'MAINTENANCE' | 'ECO_STANDBY';
+  statusLabel: string;
+  alarmCount: number;
+  interruptionMinutes: number;
+  note: string;
+}
+
+export interface EssEnclosure {
+  essCode: string;
+  essName: string;
+  ratedPowerMw: number;
+  ratedEnergyMwh: number;
+  status: 'NORMAL' | 'WARNING' | 'FAULT' | 'MAINTENANCE' | 'ECO_STANDBY';
+  statusLabel: string;
+  clusterCount: number;
+  packPerCluster: number;
+  totalPackCount: number;
+  faultPackCount: number;
+  warningPackCount: number;
+  normalPackCount: number;
+  totalInterruptionMinutes: number;
+  totalEcoOutageMinutes: number;
+  clusters: PeriodDeviceStatus[];
+}
+
 export interface PeriodDeviceStatus {
   id: string;
   deviceCode: string;
@@ -48,6 +87,10 @@ export interface PeriodDeviceStatus {
   availabilityContribution: number; // 0 ~ 100%
   latestConditionNotes: string;
   hasImpactedAvailability: boolean;
+  // ESS → 簇 → PACK 层级信息（仅 BMS_CLUSTER 包含）
+  essCode?: string;
+  essName?: string;
+  packs?: EssPackItem[];
 }
 
 export interface EquipmentAndAlarmsResult {
@@ -667,7 +710,13 @@ export function getEquipmentAndAlarmsForPeriod(
       ? Math.max(85, Number((100 - (totalInterruptionMinutesInPeriod / 60) * 0.4).toFixed(2)))
       : 100.0;
 
-    return {
+    const isCluster = dev.deviceType === 'BMS_CLUSTER';
+    const essCode = isCluster ? 'ESS-BOX-01' : undefined;
+    const essName = isCluster
+      ? `1# 储能预制舱 (${site.capacityMw || 2.5}MW / ${((site.capacityMw || 2.5) * 2).toFixed(1)}MWh)`
+      : undefined;
+
+    const baseDevice: PeriodDeviceStatus = {
       id: dev.id,
       deviceCode: dev.deviceCode,
       deviceName: dev.deviceName,
@@ -684,8 +733,16 @@ export function getEquipmentAndAlarmsForPeriod(
       ecoOutageReason,
       availabilityContribution: availContribution,
       latestConditionNotes: conditionNotes,
-      hasImpactedAvailability: totalInterruptionMinutesInPeriod > 0
+      hasImpactedAvailability: totalInterruptionMinutesInPeriod > 0,
+      essCode,
+      essName
     };
+
+    if (isCluster) {
+      baseDevice.packs = generatePacksForCluster(baseDevice, essCode!);
+    }
+
+    return baseDevice;
   });
 
   // 3. Aggregate Stats
@@ -996,4 +1053,208 @@ export function generateDeviceFiveMinutePointsForDate(
 
   return points;
 }
+
+/**
+ * Generate 8 realistic LFP PACK modules for a given BMS cluster (1P52S 280Ah).
+ * Fault/Warning states from the cluster roll down to representative PACK modules.
+ */
+export function generatePacksForCluster(
+  cluster: PeriodDeviceStatus,
+  essCode = 'ESS-BOX-01'
+): EssPackItem[] {
+  const packCount = 8;
+  const seed = cluster.deviceCode.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const packs: EssPackItem[] = [];
+
+  for (let i = 1; i <= packCount; i++) {
+    const pad = String(i).padStart(2, '0');
+    const packCode = `${cluster.deviceCode}-P${pad}`;
+    const packName = `${pad}# 电池 PACK 模组`;
+
+    let status: EssPackItem['status'] = 'NORMAL';
+    let statusLabel = '正常运行';
+    let alarmCount = 0;
+    let interruptionMinutes = 0;
+    let maxTempC = Number((27.5 + ((seed + i * 3) % 45) * 0.1).toFixed(1));
+    let minTempC = Number((maxTempC - 1.6 - ((seed + i) % 10) * 0.1).toFixed(1));
+    let voltageV = Number((166.2 + ((seed + i * 7) % 14) * 0.1).toFixed(1));
+    let socPct = Math.round(74 + ((seed + i * 5) % 18));
+    let sohPct = Number((98.8 - ((seed + i) % 9) * 0.1).toFixed(1));
+    let deltaMv = 12 + ((seed + i * 3) % 14);
+    let note = '电芯压差与温升均处于正常范围，BMS 均衡控制正常。';
+
+    if (cluster.periodStatus === 'FAULT') {
+      if (i === 3) {
+        status = 'FAULT';
+        statusLabel = '故障停运';
+        alarmCount = Math.max(1, cluster.alarmCountInPeriod);
+        interruptionMinutes = cluster.totalInterruptionMinutesInPeriod || 35;
+        maxTempC = 49.6;
+        minTempC = 34.2;
+        voltageV = 158.4;
+        deltaMv = 148;
+        sohPct = 96.4;
+        note = '单体电压压差过大叠加电芯温度越限保护跳闸，触发整簇隔离停运。';
+      } else if (i === 5 && cluster.alarmCountInPeriod > 1) {
+        status = 'WARNING';
+        statusLabel = '告警预警';
+        alarmCount = 1;
+        maxTempC = 41.2;
+        deltaMv = 62;
+        note = '邻近模组温度偏高，已启动液冷高档强化散热。';
+      }
+    } else if (cluster.periodStatus === 'WARNING') {
+      if (i === 2) {
+        status = 'WARNING';
+        statusLabel = '告警预警';
+        alarmCount = Math.max(1, cluster.alarmCountInPeriod);
+        maxTempC = 40.8;
+        deltaMv = 58;
+        note = 'PACK 最高电芯温升触发一级预警，建议复核液冷流量阀。';
+      }
+    } else if (cluster.periodStatus === 'ECO_STANDBY') {
+      status = 'ECO_STANDBY';
+      statusLabel = 'ECO待机';
+      note = '随整舱进入电网调度 ECO 外因待机状态（SLA 免责）。';
+    } else if (cluster.periodStatus === 'MAINTENANCE') {
+      status = 'MAINTENANCE';
+      statusLabel = '计划检修';
+      note = '随整簇处于计划性预防定检维护状态。';
+    }
+
+    packs.push({
+      id: `${cluster.id}-p${pad}`,
+      packCode,
+      packName,
+      clusterCode: cluster.deviceCode,
+      essCode,
+      model: 'LFP-280Ah-1P52S',
+      cellSpec: '280Ah 磷酸铁锂 · 1P52S',
+      voltageV,
+      maxTempC,
+      minTempC,
+      socPct,
+      sohPct,
+      deltaMv,
+      status,
+      statusLabel,
+      alarmCount,
+      interruptionMinutes,
+      note
+    });
+  }
+
+  return packs;
+}
+
+/**
+ * Build the authentic physical storage hierarchy: 1 ESS enclosure -> multiple Clusters -> multiple PACKs per Cluster.
+ */
+export function buildEssHierarchy(site: Site, devices: PeriodDeviceStatus[]): EssEnclosure {
+  const essCode = 'ESS-BOX-01';
+  const ratedPowerMw = Number((site.capacityMw || 2.5).toFixed(2));
+  const ratedEnergyMwh = Number((ratedPowerMw * 2).toFixed(1));
+  const essName = `1# 储能预制舱 (${ratedPowerMw}MW / ${ratedEnergyMwh}MWh)`;
+
+  const existingClusters = devices.filter(d => d.deviceType === 'BMS_CLUSTER');
+  const clusters: PeriodDeviceStatus[] = existingClusters.map(c => ({
+    ...c,
+    essCode: c.essCode || essCode,
+    essName: c.essName || essName,
+    packs: c.packs && c.packs.length > 0 ? c.packs : generatePacksForCluster(c, essCode)
+  }));
+
+  // Ensure standard 4-cluster ESS layout when raw mock list has fewer clusters
+  for (let i = clusters.length + 1; i <= 4; i++) {
+    const pad = String(i).padStart(2, '0');
+    const stub: PeriodDeviceStatus = {
+      id: `bms-ess-${pad}`,
+      deviceCode: `BMS-RACK-${pad}`,
+      deviceName: `${pad}# 电池簇`,
+      deviceType: 'BMS_CLUSTER',
+      model: 'CATL-LFP-280Ah',
+      isKeyDevice: true,
+      periodStatus: 'NORMAL',
+      periodStatusLabel: '正常运行',
+      faultCountInPeriod: 0,
+      alarmCountInPeriod: 0,
+      totalInterruptionMinutesInPeriod: 0,
+      ecoOutageMinutesInPeriod: 0,
+      availabilityContribution: 100,
+      latestConditionNotes: '簇级总压、单体压差及温升正常',
+      hasImpactedAvailability: false,
+      essCode,
+      essName
+    };
+    stub.packs = generatePacksForCluster(stub, essCode);
+    clusters.push(stub);
+  }
+
+  let faultPackCount = 0;
+  let warningPackCount = 0;
+  let normalPackCount = 0;
+  let totalInterruptionMinutes = 0;
+  let totalEcoOutageMinutes = 0;
+  let hasFault = false;
+  let hasWarning = false;
+  let hasEco = false;
+  let hasMaint = false;
+
+  clusters.forEach(c => {
+    totalInterruptionMinutes += c.totalInterruptionMinutesInPeriod || 0;
+    totalEcoOutageMinutes += c.ecoOutageMinutesInPeriod || 0;
+    if (c.periodStatus === 'FAULT') hasFault = true;
+    else if (c.periodStatus === 'WARNING') hasWarning = true;
+    else if (c.periodStatus === 'ECO_STANDBY') hasEco = true;
+    else if (c.periodStatus === 'MAINTENANCE') hasMaint = true;
+
+    (c.packs || []).forEach(p => {
+      if (p.status === 'FAULT') faultPackCount++;
+      else if (p.status === 'WARNING') warningPackCount++;
+      else normalPackCount++;
+    });
+  });
+
+  const status: EssEnclosure['status'] = hasFault
+    ? 'FAULT'
+    : hasWarning
+    ? 'WARNING'
+    : hasEco
+    ? 'ECO_STANDBY'
+    : hasMaint
+    ? 'MAINTENANCE'
+    : 'NORMAL';
+
+  const statusLabel =
+    status === 'FAULT'
+      ? '故障停运'
+      : status === 'WARNING'
+      ? '告警预警'
+      : status === 'ECO_STANDBY'
+      ? 'ECO外因停机'
+      : status === 'MAINTENANCE'
+      ? '计划检修'
+      : '正常运行';
+
+  const packPerCluster = clusters[0]?.packs?.length || 8;
+
+  return {
+    essCode,
+    essName,
+    ratedPowerMw,
+    ratedEnergyMwh,
+    status,
+    statusLabel,
+    clusterCount: clusters.length,
+    packPerCluster,
+    totalPackCount: clusters.reduce((acc, c) => acc + (c.packs?.length || 0), 0),
+    faultPackCount,
+    warningPackCount,
+    normalPackCount,
+    totalInterruptionMinutes,
+    totalEcoOutageMinutes,
+    clusters
+  };
+}
+
 

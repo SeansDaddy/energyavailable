@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import { EquipmentTopologyGraph } from './EquipmentTopologyGraph';
 import { DeviceFiveMinDotsPanel } from './DeviceFiveMinDotsPanel';
+import { EssClusterPackTree, EssPackGrid } from './EssClusterPackTree';
 
 interface DimensionEquipmentAndAlarmsSectionProps {
   site: Site;
@@ -45,6 +46,8 @@ interface DimensionEquipmentAndAlarmsSectionProps {
   onNavigateTab?: (tabIdx: number, extra?: any) => void;
   linkageMode?: 'range' | 'selected';
   onResetToRange?: () => void;
+  overviewOnly?: boolean;
+  onOpenDetailTab?: () => void;
 }
 
 export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndAlarmsSectionProps> = ({
@@ -56,7 +59,9 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
   workOrders = [],
   onNavigateTab,
   linkageMode,
-  onResetToRange
+  onResetToRange,
+  overviewOnly = false,
+  onOpenDetailTab
 }) => {
   // Device filter & search states
   const [deviceStatusFilter, setDeviceStatusFilter] = useState<
@@ -66,6 +71,8 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
   const [selectedDeviceCode, setSelectedDeviceCode] = useState<string | null>(null);
   const [expandedDeviceId, setExpandedDeviceId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'topology' | 'table' | 'dots' | 'split'>('topology');
+  const effectiveViewMode =
+    overviewOnly && viewMode !== 'topology' && viewMode !== 'table' ? 'topology' : viewMode;
 
   // Generate equipment and alarms dataset for the given time range
   const { devices, alarms, stats } = useMemo(() => {
@@ -190,7 +197,9 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
             )}
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            监控当前时段内核心设备运行工况、等效停运时长与可用度贡献率。点击设备关联告警即可下钻跳转至【中断告警】及根因溯源。
+            {overviewOnly
+              ? '展示当前时段核心设备运行状态分布，支持在「拓扑染色」与「设备状态列表」间切换，如需逐设备监控与 3D 数字孪生请前往【可用度详情】。'
+              : '监控当前时段内核心设备运行工况、等效停运时长与可用度贡献率。点击设备关联告警即可下钻跳转至【中断告警】及根因溯源。'}
           </p>
         </div>
 
@@ -201,66 +210,85 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
             <button
               type="button"
               onClick={() => setViewMode('topology')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md whitespace-nowrap transition-all ${
-                viewMode === 'topology'
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md whitespace-nowrap transition-all cursor-pointer ${
+                effectiveViewMode === 'topology'
                   ? 'bg-white text-blue-700 font-bold shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
               title="查看电气与通信设备拓扑染色图"
             >
               <Share2 className="w-3.5 h-3.5" />
-              <span>设备拓扑染色</span>
+              <span>拓扑染色</span>
             </button>
             <button
               type="button"
               onClick={() => setViewMode('table')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md whitespace-nowrap transition-all ${
-                viewMode === 'table'
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md whitespace-nowrap transition-all cursor-pointer ${
+                effectiveViewMode === 'table'
                   ? 'bg-white text-blue-700 font-bold shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
               title="查看设备明细台账与等效停运统计列表"
             >
               <FileText className="w-3.5 h-3.5" />
-              <span>状态统计列表 ({filteredDevices.length})</span>
+              <span>设备状态列表 ({filteredDevices.length})</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('dots')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md whitespace-nowrap transition-all ${
-                viewMode === 'dots'
-                  ? 'bg-white text-blue-700 font-bold shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title="逐台设备查看 5 分钟状态打点曲线图与明细表"
-            >
-              <Activity className="w-3.5 h-3.5" />
-              <span>设备5分钟打点</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('split')}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md whitespace-nowrap transition-all ${
-                viewMode === 'split'
-                  ? 'bg-white text-blue-700 font-bold shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-              title="同屏上下展现设备拓扑染色图与明细列表"
-            >
-              <SplitSquareVertical className="w-3.5 h-3.5" />
-              <span>同屏并排</span>
-            </button>
+            {!overviewOnly && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('dots')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md whitespace-nowrap transition-all cursor-pointer ${
+                    effectiveViewMode === 'dots'
+                      ? 'bg-white text-blue-700 font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="逐台设备查看 5 分钟状态打点曲线图与明细表"
+                >
+                  <Activity className="w-3.5 h-3.5" />
+                  <span>设备5分钟打点</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('split')}
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md whitespace-nowrap transition-all cursor-pointer ${
+                    effectiveViewMode === 'split'
+                      ? 'bg-white text-blue-700 font-bold shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="同屏上下展现设备拓扑染色图与明细列表"
+                >
+                  <SplitSquareVertical className="w-3.5 h-3.5" />
+                  <span>同屏并排</span>
+                </button>
+              </>
+            )}
           </div>
 
-          <button
-            onClick={() => handleDrilldownToCausalChain()}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 hover:border-blue-300 transition-colors shadow-2xs"
-            title="下钻前往中断告警页签查看全站可用度告警与时序瀑布流"
-          >
-            <Layers className="w-3.5 h-3.5 text-blue-600" />
-            <span>查看中断告警 (故障归并与告警清册)</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          {overviewOnly ? (
+            onOpenDetailTab && (
+              <button
+                type="button"
+                onClick={onOpenDetailTab}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
+                title="前往【可用度详情】页签查看整站详情、单设备监控与 3D 数字孪生联动"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>进入可用度详情与 3D 孪生</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )
+          ) : (
+            <button
+              onClick={() => handleDrilldownToCausalChain()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 hover:border-blue-300 transition-colors shadow-2xs"
+              title="下钻前往中断告警页签查看全站可用度告警与时序瀑布流"
+            >
+              <Layers className="w-3.5 h-3.5 text-blue-600" />
+              <span>查看中断告警 (故障归并与告警清册)</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -304,16 +332,22 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
 
         {/* 可用度告警 KPI */}
         <div
-          onClick={() => handleDrilldownToCausalChain()}
-          className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-amber-300 hover:bg-amber-50/20 cursor-pointer transition-all group"
-          title="点击直接下钻跳转至【中断告警】查看可用度告警"
+          onClick={() => {
+            if (!overviewOnly) handleDrilldownToCausalChain();
+          }}
+          className={`p-3 rounded-lg bg-slate-50 border border-slate-200/80 transition-all ${
+            overviewOnly ? '' : 'hover:border-amber-300 hover:bg-amber-50/20 cursor-pointer group'
+          }`}
+          title={overviewOnly ? '当前统计时段可用度告警汇总' : '点击直接下钻跳转至【中断告警】查看可用度告警'}
         >
           <div className="text-[11px] text-slate-500 font-medium flex items-center justify-between">
             <span>可用度告警</span>
-            <span className="flex items-center gap-1 text-amber-600 text-[10px] font-bold group-hover:underline">
-              <span>下钻告警</span>
-              <ArrowRight className="w-3 h-3" />
-            </span>
+            {!overviewOnly && (
+              <span className="flex items-center gap-1 text-amber-600 text-[10px] font-bold group-hover:underline">
+                <span>下钻告警</span>
+                <ArrowRight className="w-3 h-3" />
+              </span>
+            )}
           </div>
           <div className="text-lg font-black font-mono text-slate-800 mt-1">
             {stats.totalAlarms}{' '}
@@ -372,14 +406,16 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
       </div>
 
       {/* 1. TOPOLOGY VIEW (设备拓扑染色展示) */}
-      {(viewMode === 'topology' || viewMode === 'split') && (
+      {(effectiveViewMode === 'topology' || effectiveViewMode === 'split') && (
         <EquipmentTopologyGraph
           site={site}
           devices={devices}
           alarms={alarms}
           workOrders={workOrders}
-          selectedDeviceCode={selectedDeviceCode}
-          onSelectDeviceCode={code => setSelectedDeviceCode(code)}
+          selectedDeviceCode={overviewOnly ? null : selectedDeviceCode}
+          onSelectDeviceCode={code => {
+            if (!overviewOnly) setSelectedDeviceCode(code);
+          }}
           onDrilldownToCausalChain={handleDrilldownToCausalChain}
           onNavigateTab={onNavigateTab}
           timeRangeLabel={timeRangeLabel}
@@ -388,11 +424,12 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
           endDate={endDate}
           targetDate={targetDate}
           availableDates={availableDates}
+          overviewOnly={overviewOnly}
         />
       )}
 
       {/* 1.5 DEDICATED PER-DEVICE 5-MINUTE DOTS VIEW (单设备5分钟状态打点曲线图与表格) */}
-      {viewMode === 'dots' && activeDotsDevice && (
+      {!overviewOnly && effectiveViewMode === 'dots' && activeDotsDevice && (
         <div className="space-y-4">
           {/* Core Device Selector Strip */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
@@ -472,7 +509,7 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
       )}
 
       {/* Split View Divider */}
-      {viewMode === 'split' && (
+      {!overviewOnly && effectiveViewMode === 'split' && (
         <div className="pt-2 pb-1 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600 font-semibold">
           <div className="flex items-center gap-2">
             <FileText className="w-4 h-4 text-blue-600" />
@@ -496,7 +533,7 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
       )}
 
       {/* 2. TABLE & FILTER BAR (状态统计列表) */}
-      {(viewMode === 'table' || viewMode === 'split') && (
+      {(effectiveViewMode === 'table' || effectiveViewMode === 'split') && (
         <>
           {/* Quick Filter Bar (保留快捷筛选) */}
           <div className="flex flex-col gap-2.5 bg-slate-50 p-3 rounded-lg border border-slate-200">
@@ -645,6 +682,19 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
         </div>
       </div>
 
+      {/* ESS 储能箱 → 电池簇 → PACK 层级视图 (仅在非概览模式下展示下钻树) */}
+      {!overviewOnly && (
+        <EssClusterPackTree
+          site={site}
+          devices={devices}
+          onSelectCluster={code => {
+            setSelectedDeviceCode(code);
+            setViewMode('topology');
+          }}
+          onDrilldownAlarms={handleDrilldownToCausalChain}
+        />
+      )}
+
       {/* CORE EQUIPMENT STATUS STATISTICS LIST (核心设备状态统计列表) */}
       <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs">
         <div className="overflow-x-auto">
@@ -659,13 +709,13 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
                 <th scope="col" className="py-3 px-3 text-center">期间等效停运</th>
                 <th scope="col" className="py-3 px-3 text-center">关联可用度告警</th>
                 <th scope="col" className="py-3 px-4 text-left">运行工况简述与诊断</th>
-                <th scope="col" className="py-3 px-3 text-center">操作</th>
+                {!overviewOnly && <th scope="col" className="py-3 px-3 text-center">操作</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredDevices.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-400">
+                  <td colSpan={overviewOnly ? 8 : 9} className="py-12 text-center text-slate-400">
                     <CheckCircle2 className="w-8 h-8 mx-auto text-slate-300 mb-2" />
                     <p className="font-semibold text-slate-600">未检索到匹配的核心设备记录</p>
                     <p className="text-xs text-slate-400 mt-1">请尝试调整状态筛选条件或清空关键字</p>
@@ -700,17 +750,19 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
                         {/* Device Name & Code */}
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-2">
-                            <button
-                              onClick={() => toggleExpandDevice(dev.id)}
-                              className="text-slate-400 hover:text-slate-700 p-0.5"
-                              title={isExpanded ? '收起详情' : '展开详情'}
-                            >
-                              {isExpanded ? (
-                                <ChevronUp className="w-3.5 h-3.5" />
-                              ) : (
-                                <ChevronDown className="w-3.5 h-3.5" />
-                              )}
-                            </button>
+                            {!overviewOnly && (
+                              <button
+                                onClick={() => toggleExpandDevice(dev.id)}
+                                className="text-slate-400 hover:text-slate-700 p-0.5"
+                                title={isExpanded ? '收起详情' : '展开详情'}
+                              >
+                                {isExpanded ? (
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
                             <div>
                               <div className="flex items-center gap-1.5">
                                 <span className="font-bold text-slate-900">
@@ -722,12 +774,20 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] font-mono text-slate-500 flex items-center gap-1.5 mt-0.5">
+                              <div className="text-[11px] font-mono text-slate-500 flex items-center gap-1.5 mt-0.5 flex-wrap">
                                 <span className="text-blue-600 font-semibold">
                                   {dev.deviceCode}
                                 </span>
                                 <span>·</span>
                                 <span>{dev.model}</span>
+                                {dev.deviceType === 'BMS_CLUSTER' && dev.packs && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="text-teal-700 font-semibold">
+                                      {dev.essCode || 'ESS-BOX-01'} · 含 {dev.packs.length} PACK
+                                    </span>
+                                  </>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -830,18 +890,25 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
                           </div>
                         </td>
 
-                        {/* 关联可用度告警: 点击下钻跳转至中断告警 */}
+                        {/* 关联可用度告警: 概览模式下仅展示统计数字，不下钻 */}
                         <td className="py-3 px-3 text-center">
                           {dev.alarmCountInPeriod > 0 ? (
-                            <button
-                              onClick={() => handleDrilldownToCausalChain(dev.deviceCode)}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-bold font-mono bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 hover:border-amber-400 hover:shadow-xs transition-all cursor-pointer group"
-                              title="点击下钻跳转至【中断告警】查看该设备告警与根因时序"
-                            >
-                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                              <span>{dev.alarmCountInPeriod} 条告警</span>
-                              <ArrowRight className="w-3 h-3 text-amber-500 group-hover:translate-x-0.5 transition-transform" />
-                            </button>
+                            overviewOnly ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-bold font-mono bg-amber-50 text-amber-800 border border-amber-200">
+                                <AlertTriangle className="w-3 h-3 text-amber-600" />
+                                <span>{dev.alarmCountInPeriod} 条</span>
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => handleDrilldownToCausalChain(dev.deviceCode)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-bold font-mono bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 hover:border-amber-400 hover:shadow-xs transition-all cursor-pointer group"
+                                title="点击下钻跳转至【中断告警】查看该设备告警与根因时序"
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                                <span>{dev.alarmCountInPeriod} 条告警</span>
+                                <ArrowRight className="w-3 h-3 text-amber-500 group-hover:translate-x-0.5 transition-transform" />
+                              </button>
+                            )
                           ) : (
                             <span className="text-slate-400 font-mono text-xs">0 条</span>
                           )}
@@ -855,25 +922,27 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
                         </td>
 
                         {/* Actions */}
-                        <td className="py-3 px-3 text-center">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => toggleExpandDevice(dev.id)}
-                              className={`text-xs font-semibold px-2.5 py-1 rounded border transition-colors whitespace-nowrap ${
-                                isExpanded
-                                  ? 'bg-blue-600 text-white border-blue-600'
-                                  : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
-                              }`}
-                            >
-                              {isExpanded ? '收起打点' : '5分钟打点'}
-                            </button>
-                          </div>
-                        </td>
+                        {!overviewOnly && (
+                          <td className="py-3 px-3 text-center">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => toggleExpandDevice(dev.id)}
+                                className={`text-xs font-semibold px-2.5 py-1 rounded border transition-colors whitespace-nowrap ${
+                                  isExpanded
+                                    ? 'bg-blue-600 text-white border-blue-600'
+                                    : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                                }`}
+                              >
+                                {isExpanded ? '收起打点' : '5分钟打点'}
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
 
                       {/* Expanded Details Row */}
-                      {isExpanded && (
+                      {!overviewOnly && isExpanded && (
                         <tr className="bg-slate-50/70 border-b border-slate-200">
                           <td colSpan={9} className="p-4">
                             <div className="space-y-4 bg-white p-4 rounded-lg border border-slate-200 text-xs">
@@ -938,6 +1007,21 @@ export const DimensionEquipmentAndAlarmsSection: React.FC<DimensionEquipmentAndA
                                       {dev.ecoOutageReason || '外部电网调度限电或线路检修停机。该时间段属于外因停机时间(External Cause Outage)，系统依据SLA电网免责协议全额核免可用度扣减。'}
                                     </p>
                                   </div>
+                                </div>
+                              )}
+
+                              {/* Embedded PACK Module Breakdown for BMS Clusters */}
+                              {dev.deviceType === 'BMS_CLUSTER' && dev.packs && dev.packs.length > 0 && (
+                                <div className="pt-3 border-t border-slate-200 space-y-2">
+                                  <div className="flex items-center justify-between text-xs">
+                                    <span className="font-bold text-slate-800">
+                                      归属储能箱 {dev.essCode || 'ESS-BOX-01'} · 簇内 PACK 模组状态（共 {dev.packs.length} 个）
+                                    </span>
+                                    <span className="text-[11px] font-mono text-slate-500">
+                                      点击任意 PACK 查看单模组压差与温升
+                                    </span>
+                                  </div>
+                                  <EssPackGrid packs={dev.packs} compact />
                                 </div>
                               )}
 

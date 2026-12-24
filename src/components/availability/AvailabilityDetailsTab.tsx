@@ -64,6 +64,13 @@ interface AvailabilityDetailsTabProps {
   contractTitle?: string;
   contractStartDate?: string;
   contractEndDate?: string;
+  overviewOnly?: boolean;
+  onOpenDetailTab?: (target: {
+    dimension: MonitoringCycle;
+    startDate: string;
+    endDate: string;
+    timeRangeLabel: string;
+  }) => void;
 }
 
 export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
@@ -78,7 +85,9 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
   contractNo,
   contractTitle,
   contractStartDate = '2026-01-01',
-  contractEndDate = '2026-12-31'
+  contractEndDate = '2026-12-31',
+  overviewOnly = false,
+  onOpenDetailTab
 }) => {
   const [cycle, setCycle] = useState<MonitoringCycle>('5min');
   
@@ -1024,6 +1033,18 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
               setFiveMinLinkageMode('window');
               setFiveMinSelectedPointIndex(null);
             }}
+            overviewOnly={overviewOnly}
+            onOpenDetailTab={
+              onOpenDetailTab
+                ? () =>
+                    onOpenDetailTab({
+                      dimension: '5min',
+                      startDate: effective5MinStart,
+                      endDate: effective5MinEnd,
+                      timeRangeLabel: fiveMinTimeRangeLabel
+                    })
+                : undefined
+            }
           />
         </div>
       )}
@@ -1484,6 +1505,18 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
             onNavigateTab={onNavigateTab}
             linkageMode={dailyLinkageMode}
             onResetToRange={() => setDailyLinkageMode('range')}
+            overviewOnly={overviewOnly}
+            onOpenDetailTab={
+              onOpenDetailTab
+                ? () =>
+                    onOpenDetailTab({
+                      dimension: 'daily',
+                      startDate: effectiveDailyStart,
+                      endDate: effectiveDailyEnd,
+                      timeRangeLabel: dailyTimeRangeLabel
+                    })
+                : undefined
+            }
           />
         </div>
       )}
@@ -1936,6 +1969,18 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
             onNavigateTab={onNavigateTab}
             linkageMode={weeklyLinkageMode}
             onResetToRange={() => setWeeklyLinkageMode('range')}
+            overviewOnly={overviewOnly}
+            onOpenDetailTab={
+              onOpenDetailTab
+                ? () =>
+                    onOpenDetailTab({
+                      dimension: 'weekly',
+                      startDate: effectiveWeeklyStart,
+                      endDate: effectiveWeeklyEnd,
+                      timeRangeLabel: weeklyTimeRangeLabel
+                    })
+                : undefined
+            }
           />
         </div>
       )}
@@ -2395,6 +2440,18 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
             onNavigateTab={onNavigateTab}
             linkageMode={monthlyLinkageMode}
             onResetToRange={() => setMonthlyLinkageMode('range')}
+            overviewOnly={overviewOnly}
+            onOpenDetailTab={
+              onOpenDetailTab
+                ? () =>
+                    onOpenDetailTab({
+                      dimension: 'monthly',
+                      startDate: effectiveMonthlyStart,
+                      endDate: effectiveMonthlyEnd,
+                      timeRangeLabel: monthlyTimeRangeLabel
+                    })
+                : undefined
+            }
           />
         </div>
       )}
@@ -2888,6 +2945,18 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
             onNavigateTab={onNavigateTab}
             linkageMode={yearlyLinkageMode}
             onResetToRange={() => setYearlyLinkageMode('range')}
+            overviewOnly={overviewOnly}
+            onOpenDetailTab={
+              onOpenDetailTab
+                ? () =>
+                    onOpenDetailTab({
+                      dimension: 'yearly',
+                      startDate: effectiveYearlyStart,
+                      endDate: effectiveYearlyEnd,
+                      timeRangeLabel: yearlyTimeRangeLabel
+                    })
+                : undefined
+            }
           />
         </div>
       )}

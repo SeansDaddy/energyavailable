@@ -2,9 +2,12 @@ import React, { useState, useMemo } from 'react';
 import { Site, WorkOrder } from '../../types';
 import {
   PeriodDeviceStatus,
-  AvailabilityAlarmItem
+  AvailabilityAlarmItem,
+  generatePacksForCluster
 } from '../../utils/equipmentAndAlarmsGenerator';
 import { DeviceFiveMinDotsPanel } from './DeviceFiveMinDotsPanel';
+import { EquipmentTopology3D } from './EquipmentTopology3D';
+import { EssPackGrid } from './EssClusterPackTree';
 import {
   Zap,
   ZapOff,
@@ -19,7 +22,9 @@ import {
   X,
   Layers,
   ChevronRight,
-  ShieldCheck
+  ShieldCheck,
+  Box,
+  Network
 } from 'lucide-react';
 
 interface EquipmentTopologyGraphProps {
@@ -37,6 +42,7 @@ interface EquipmentTopologyGraphProps {
   endDate: string;
   targetDate: string;
   availableDates?: string[];
+  overviewOnly?: boolean;
 }
 
 export const EquipmentTopologyGraph: React.FC<EquipmentTopologyGraphProps> = ({
@@ -49,15 +55,21 @@ export const EquipmentTopologyGraph: React.FC<EquipmentTopologyGraphProps> = ({
   onDrilldownToCausalChain,
   timeRangeLabel,
   targetDate,
-  availableDates = []
+  availableDates = [],
+  overviewOnly = false
 }) => {
   // Status highlight filter: ALL, NORMAL, WARNING, FAULT, ECO_STANDBY, MAINTENANCE
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  // Display mode: 3D digital twin by default, or clean 2D schematic in overviewOnly mode
+  const [renderMode, setRenderMode] = useState<'3d' | '2d'>(overviewOnly ? '2d' : '3d');
+  const effectiveRenderMode = overviewOnly ? '2d' : renderMode;
 
   // Inspected device code for bottom drawer/card
   const [inspectedCode, setInspectedCode] = useState<string | null>(
     selectedDeviceCode || null
   );
+  // Selected 3D / drawer PACK module code (e.g. ESS-BOX-01-BMS-RACK-01-P03)
+  const [selectedPackCode, setSelectedPackCode] = useState<string | null>(null);
 
   React.useEffect(() => {
     if (selectedDeviceCode) {
@@ -183,12 +195,18 @@ export const EquipmentTopologyGraph: React.FC<EquipmentTopologyGraphProps> = ({
   }, [devices]);
 
   const bmsRacks = useMemo(() => {
+    const essCode = 'ESS-BOX-01';
+    const essName = `1# 储能预制舱 (${site.capacityMw || 2.5}MW / ${((site.capacityMw || 2.5) * 2).toFixed(1)}MWh)`;
     const list = devices.filter(d => d.deviceType === 'BMS_CLUSTER');
-    if (list.length >= 4) return list.slice(0, 4);
-    const base: PeriodDeviceStatus[] = [...list];
+    const base: PeriodDeviceStatus[] = list.slice(0, 4).map(c => ({
+      ...c,
+      essCode: c.essCode || essCode,
+      essName: c.essName || essName,
+      packs: c.packs && c.packs.length > 0 ? c.packs : generatePacksForCluster(c, essCode)
+    }));
     for (let i = base.length + 1; i <= 4; i++) {
       const pad = String(i).padStart(2, '0');
-      base.push({
+      const stub: PeriodDeviceStatus = {
         id: `bms-${pad}`,
         deviceCode: `BMS-RACK-${pad}`,
         deviceName: `${pad}# 电池簇`,
@@ -203,11 +221,15 @@ export const EquipmentTopologyGraph: React.FC<EquipmentTopologyGraphProps> = ({
         ecoOutageMinutesInPeriod: 0,
         availabilityContribution: 100,
         latestConditionNotes: '单体压差及温升正常',
-        hasImpactedAvailability: false
-      });
+        hasImpactedAvailability: false,
+        essCode,
+        essName
+      };
+      stub.packs = generatePacksForCluster(stub, essCode);
+      base.push(stub);
     }
     return base;
-  }, [devices]);
+  }, [devices, site.capacityMw]);
 
   // Overall status counts
   const counts = useMemo(() => {
@@ -291,13 +313,22 @@ export const EquipmentTopologyGraph: React.FC<EquipmentTopologyGraphProps> = ({
   };
 
   const handleNodeClick = (code: string) => {
+    if (overviewOnly) return;
     if (inspectedCode === code) {
       setInspectedCode(null);
+      setSelectedPackCode(null);
       onSelectDeviceCode(null);
     } else {
       setInspectedCode(code);
+      setSelectedPackCode(null);
       onSelectDeviceCode(code);
     }
+  };
+
+  const handlePackClick = (clusterCode: string, packCode: string) => {
+    setInspectedCode(clusterCode);
+    onSelectDeviceCode(clusterCode);
+    setSelectedPackCode(prev => (prev === packCode ? null : packCode));
   };
 
   const isDimmed = (status: PeriodDeviceStatus['periodStatus'], dev: PeriodDeviceStatus) => {
@@ -400,15 +431,70 @@ export const EquipmentTopologyGraph: React.FC<EquipmentTopologyGraphProps> = ({
           )}
         </div>
 
-        <div className="text-[11px] text-slate-500 flex items-center gap-1 font-sans">
-          <Info className="w-3.5 h-3.5 text-slate-400" />
-          <span>点击节点可下钻关联告警与责任诊断</span>
+        <div className="flex items-center gap-3 flex-wrap">
+          {!overviewOnly && (
+            <div className="inline-flex items-center p-0.5 bg-white border border-slate-200 rounded-lg text-[11px] font-medium">
+              <button
+                type="button"
+                onClick={() => setRenderMode('3d')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                  effectiveRenderMode === '3d'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="切换至 3D 数字孪生设备视图"
+              >
+                <Box className="w-3.5 h-3.5" />
+                <span>3D 数字孪生</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setRenderMode('2d')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                  effectiveRenderMode === '2d'
+                    ? 'bg-blue-600 text-white font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="切换至 2D 平面电气拓扑图"
+              >
+                <Network className="w-3.5 h-3.5" />
+                <span>2D 电气图</span>
+              </button>
+            </div>
+          )}
+
+          <div className="hidden lg:flex text-[11px] text-slate-500 items-center gap-1 font-sans">
+            <Info className="w-3.5 h-3.5 text-slate-400" />
+            <span>
+              {overviewOnly
+                ? '仅展示拓扑染色概览，如需下钻设备与3D孪生请前往【可用度详情】'
+                : '点击设备可下钻告警与责任诊断'}
+            </span>
+          </div>
         </div>
       </div>
 
       {/* ========================================================================= */}
-      {/* TOPOLOGY SCHEMATIC CANVAS (整体浅色统一风格的电气与控制拓扑图)             */}
+      {/* 3D DIGITAL TWIN TOPOLOGY VIEW (默认视图：数字孪生 3D 设备与故障高亮)         */}
       {/* ========================================================================= */}
+      {effectiveRenderMode === '3d' ? (
+        <EquipmentTopology3D
+          site={site}
+          transformer={transformer}
+          ems={ems}
+          hvac={hvac}
+          pcsList={pcsList}
+          bmsRacks={bmsRacks}
+          statusFilter={statusFilter}
+          inspectedCode={inspectedCode}
+          onSelectDevice={handleNodeClick}
+          selectedPackCode={selectedPackCode}
+          onSelectPack={handlePackClick}
+        />
+      ) : (
+      /* ========================================================================= */
+      /* TOPOLOGY SCHEMATIC CANVAS (2D 平面电气与控制拓扑图)                         */
+      /* ========================================================================= */
       <div className="bg-slate-50/60 border border-slate-200 rounded-xl p-6 text-slate-800 shadow-2xs relative overflow-x-auto">
         {/* Schematic Grid Content */}
         <div className="min-w-[760px] max-w-4xl mx-auto space-y-7">
@@ -586,9 +672,10 @@ export const EquipmentTopologyGraph: React.FC<EquipmentTopologyGraphProps> = ({
           {/* LEVEL 3: BATTERY RACKS & HVAC (储能集装箱电池簇群与液冷) */}
           <div className="relative p-4 rounded-xl bg-white border border-teal-200 shadow-2xs space-y-4">
             <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-100">
-              <div className="flex items-center gap-2 text-teal-900 font-bold">
+              <div className="flex items-center gap-2 text-teal-900 font-bold flex-wrap">
                 <Layers className="w-4 h-4 text-teal-600" />
-                <span>1# 储能预制舱直流侧电池簇群 (2.5MW / 5.0MWh)</span>
+                <span className="font-mono text-teal-700">ESS-BOX-01</span>
+                <span>1# 储能预制舱（{bmsRacks.length} 电池簇 / {bmsRacks.reduce((s, r) => s + (r.packs?.length || 0), 0)} 个 PACK）</span>
               </div>
 
               {/* HVAC Node (温控回路) */}
@@ -644,7 +731,7 @@ export const EquipmentTopologyGraph: React.FC<EquipmentTopologyGraphProps> = ({
                     </div>
 
                     <div className="text-[11px] text-slate-500 mt-1 truncate">
-                      {rack.deviceName}
+                      {rack.deviceName} · 含 {rack.packs?.length || 8} 个 PACK
                     </div>
 
                     <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-500 font-mono">
@@ -660,11 +747,12 @@ export const EquipmentTopologyGraph: React.FC<EquipmentTopologyGraphProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* ========================================================================= */}
       {/* INSPECTED NODE DRAWER (选中设备专属下钻与告警面板)                         */}
       {/* ========================================================================= */}
-      {inspectedDevice && (
+      {!overviewOnly && inspectedDevice && (
         <div className="p-4 rounded-xl bg-white border border-blue-200 shadow-sm space-y-3 animate-in fade-in duration-150">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
             <div className="flex items-center gap-3">
@@ -716,7 +804,10 @@ export const EquipmentTopologyGraph: React.FC<EquipmentTopologyGraphProps> = ({
 
               <button
                 type="button"
-                onClick={() => setInspectedCode(null)}
+                onClick={() => {
+                  setInspectedCode(null);
+                  setSelectedPackCode(null);
+                }}
                 className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition-colors"
                 title="关闭详情面板"
               >
@@ -786,6 +877,30 @@ export const EquipmentTopologyGraph: React.FC<EquipmentTopologyGraphProps> = ({
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* Embedded PACK Modules Grid for selected BMS Cluster */}
+          {inspectedDevice.deviceType === 'BMS_CLUSTER' && (
+            <div className="pt-3 border-t border-slate-200 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-slate-800">
+                  {inspectedDevice.essCode || 'ESS-BOX-01'} · {inspectedDevice.deviceCode} 簇内 PACK 模组明细（{inspectedDevice.packs?.length || 8} 个）
+                </span>
+                <span className="text-[11px] text-slate-500 font-mono">
+                  点击 PACK 查看电压、温度与告警详情
+                </span>
+              </div>
+              <EssPackGrid
+                packs={
+                  inspectedDevice.packs && inspectedDevice.packs.length > 0
+                    ? inspectedDevice.packs
+                    : generatePacksForCluster(inspectedDevice, inspectedDevice.essCode || 'ESS-BOX-01')
+                }
+                compact
+                selectedPackCode={selectedPackCode}
+                onSelectPackCode={setSelectedPackCode}
+              />
             </div>
           )}
 

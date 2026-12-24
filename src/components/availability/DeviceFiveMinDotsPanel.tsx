@@ -54,7 +54,7 @@ export const DeviceFiveMinDotsPanel: React.FC<DeviceFiveMinDotsPanelProps> = ({
   compact = false
 }) => {
   const [selectedDate, setSelectedDate] = useState<string>(targetDate);
-  const [displayMode, setDisplayMode] = useState<'all' | 'chart' | 'table'>('all');
+  const [displayMode, setDisplayMode] = useState<'chart' | 'table'>('chart');
   const [timeWindow, setTimeWindow] = useState<
     'fault_focus' | 'all' | '00_06' | '06_12' | '12_18' | '18_24' | 'custom'
   >('fault_focus');
@@ -237,19 +237,8 @@ export const DeviceFiveMinDotsPanel: React.FC<DeviceFiveMinDotsPanelProps> = ({
           <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200 text-xs">
             <button
               type="button"
-              onClick={() => setDisplayMode('all')}
-              className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap transition-colors ${
-                displayMode === 'all'
-                  ? 'bg-white text-blue-700 font-semibold shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              曲线 + 表格
-            </button>
-            <button
-              type="button"
               onClick={() => setDisplayMode('chart')}
-              className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap transition-colors ${
+              className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 displayMode === 'chart'
                   ? 'bg-white text-blue-700 font-semibold shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -260,13 +249,13 @@ export const DeviceFiveMinDotsPanel: React.FC<DeviceFiveMinDotsPanelProps> = ({
             <button
               type="button"
               onClick={() => setDisplayMode('table')}
-              className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap transition-colors ${
+              className={`px-3 py-1.5 rounded-md font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 displayMode === 'table'
                   ? 'bg-white text-blue-700 font-semibold shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              打点明细表 (288)
+              打点明细图 (288)
             </button>
           </div>
         </div>
@@ -338,7 +327,7 @@ export const DeviceFiveMinDotsPanel: React.FC<DeviceFiveMinDotsPanelProps> = ({
       {/* ============================================================ */}
       {/* 1. 5分钟状态打点曲线图                                         */}
       {/* ============================================================ */}
-      {(displayMode === 'chart' || displayMode === 'all') && (
+      {displayMode === 'chart' && (
         <div className="border border-slate-200 rounded-lg p-4 bg-white space-y-3">
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-100">
             <div className="flex items-center gap-2 flex-wrap">
@@ -649,11 +638,21 @@ export const DeviceFiveMinDotsPanel: React.FC<DeviceFiveMinDotsPanelProps> = ({
             </span>
           </div>
           <div className="flex items-center gap-3 shrink-0">
+            {displayMode === 'chart' && (
+              <button
+                type="button"
+                onClick={() => setDisplayMode('table')}
+                className="text-blue-700 hover:underline font-semibold flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              >
+                <span>查看打点明细</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            )}
             {selectedPoint.alarmTitle && onDrilldownToCausalChain && (
               <button
                 type="button"
                 onClick={() => onDrilldownToCausalChain(device.deviceCode)}
-                className="text-blue-700 hover:underline font-semibold flex items-center gap-1 whitespace-nowrap"
+                className="text-blue-700 hover:underline font-semibold flex items-center gap-1 whitespace-nowrap cursor-pointer"
               >
                 <span>下钻告警溯源</span>
                 <ArrowRight className="w-3 h-3" />
@@ -662,7 +661,7 @@ export const DeviceFiveMinDotsPanel: React.FC<DeviceFiveMinDotsPanelProps> = ({
             <button
               type="button"
               onClick={() => setSelectedPointIndex(null)}
-              className="text-slate-500 hover:text-slate-900 underline whitespace-nowrap"
+              className="text-slate-500 hover:text-slate-900 underline whitespace-nowrap cursor-pointer"
             >
               取消锁定
             </button>
@@ -673,7 +672,7 @@ export const DeviceFiveMinDotsPanel: React.FC<DeviceFiveMinDotsPanelProps> = ({
       {/* ============================================================ */}
       {/* 2. 5分钟状态打点明细表                                         */}
       {/* ============================================================ */}
-      {(displayMode === 'table' || displayMode === 'all') && (
+      {displayMode === 'table' && (
         <div className="border border-slate-200 rounded-lg bg-white overflow-hidden">
           <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex items-center gap-2">

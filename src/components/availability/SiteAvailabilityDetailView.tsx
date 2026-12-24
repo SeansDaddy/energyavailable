@@ -22,9 +22,14 @@ import {
   FolderKanban,
   ShieldCheck,
   Calculator,
-  UploadCloud
+  UploadCloud,
+  Layers
 } from 'lucide-react';
 import { AvailabilityDetailsTab } from './AvailabilityDetailsTab';
+import {
+  SiteAvailabilityDetailsDeepTab,
+  AvailabilityDetailTarget
+} from './SiteAvailabilityDetailsDeepTab';
 import { MergedFaultsTab } from '../sites/MergedFaultsTab';
 import { WorkOrdersTab } from '../sites/WorkOrdersTab';
 import { EditSiteModal } from '../sites/EditSiteModal';
@@ -100,6 +105,9 @@ export const SiteAvailabilityDetailView: React.FC = () => {
     timeRangeLabel?: string;
   } | null>(null);
 
+  const [availabilityDetailTarget, setAvailabilityDetailTarget] =
+    useState<AvailabilityDetailTarget | null>(null);
+
   const isBreached = site.currentAvailability < site.slaThreshold;
   const gap = Number((site.currentAvailability - site.slaThreshold).toFixed(2));
 
@@ -107,12 +115,17 @@ export const SiteAvailabilityDetailView: React.FC = () => {
     r => r.siteId === site.id && (r.category === 'AVAILABILITY_SLA' || !r.category)
   ).length;
 
-  // The 4 availability detail & drilldown tabs
+  // Split tabs: 可用度概览 (0) & 可用度详情 (5) + existing drilldown tabs (1..4)
   const tabs = [
     {
       id: 0,
-      label: '可用度详情',
+      label: '可用度概览',
       icon: Zap
+    },
+    {
+      id: 5,
+      label: '可用度详情',
+      icon: Layers
     },
     {
       id: 1,
@@ -164,8 +177,10 @@ export const SiteAvailabilityDetailView: React.FC = () => {
       setAvailabilityDrilldownTab(3); // 站点报告中心
     } else if (targetIdx === 4) {
       setAvailabilityDrilldownTab(4); // 合同期ECO配置与报告
+    } else if (targetIdx === 5) {
+      setAvailabilityDrilldownTab(5); // 可用度详情
     } else {
-      setAvailabilityDrilldownTab(0); // 可用度详情
+      setAvailabilityDrilldownTab(0); // 可用度概览
     }
   };
 
@@ -542,7 +557,7 @@ export const SiteAvailabilityDetailView: React.FC = () => {
         </div>
       </div>
 
-      {/* Tab 0: 可用度详情 (5分钟 / 每日 / 每周 / 每月 周期监控) */}
+      {/* Tab 0: 可用度概览 (趋势图 + 简洁的「拓扑染色 / 设备状态列表」双切，不在当前页面下钻详情) */}
       {availabilityDrilldownTab === 0 && (
         <AvailabilityDetailsTab
           site={site}
@@ -557,6 +572,27 @@ export const SiteAvailabilityDetailView: React.FC = () => {
           contractTitle={siteContract?.title}
           contractStartDate={currentContractStart}
           contractEndDate={currentContractEnd}
+          overviewOnly
+          onOpenDetailTab={target => {
+            setAvailabilityDetailTarget({
+              ...target,
+              scope: 'site'
+            });
+            setAvailabilityDrilldownTab(5);
+          }}
+        />
+      )}
+
+      {/* Tab 5: 可用度详情 (整站可用度详情 + 单设备可用度监控 + 3D 数字孪生联动) */}
+      {availabilityDrilldownTab === 5 && (
+        <SiteAvailabilityDetailsDeepTab
+          site={site}
+          workOrders={siteOrders.length > 0 ? siteOrders : workOrders}
+          initialTarget={availabilityDetailTarget}
+          onClearTarget={() => setAvailabilityDetailTarget(null)}
+          onNavigateTab={handleDrilldownNavigate}
+          selectedDate={availabilityDrilldownDate}
+          onSelectDate={date => setAvailabilityDrilldownDate(date)}
         />
       )}
 
