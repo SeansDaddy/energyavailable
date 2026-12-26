@@ -1188,7 +1188,8 @@ export function buildEssContainerShell(
   center: THREE.Vector3,
   width: number,
   depth: number,
-  textures: ProceduralTextureSet
+  textures: ProceduralTextureSet,
+  essCode?: string
 ): {
   group: THREE.Group;
   crownMat: THREE.MeshStandardMaterial;
@@ -1197,7 +1198,7 @@ export function buildEssContainerShell(
   const g = new THREE.Group();
   g.position.copy(center);
 
-  const height = 3.85;
+  const height = 3.55;
   const hw = width / 2;
   const hd = depth / 2;
 
@@ -1221,7 +1222,7 @@ export function buildEssContainerShell(
     metalness: 0.35
   });
   [-hd, hd].forEach(z => {
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(width + 0.12, 0.14, 0.16), curbMat);
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(width + 0.1, 0.13, 0.15), curbMat);
     curb.position.set(0, 0.12, z);
     g.add(curb);
   });
@@ -1234,8 +1235,8 @@ export function buildEssContainerShell(
     transparent: true,
     opacity: 0.88
   });
-  const rearWall = new THREE.Mesh(new THREE.BoxGeometry(width - 0.16, height - 0.24, 0.12), shellMat);
-  rearWall.position.set(0, 0.16 + (height - 0.24) / 2, -hd + 0.08);
+  const rearWall = new THREE.Mesh(new THREE.BoxGeometry(width - 0.16, height - 0.22, 0.12), shellMat);
+  rearWall.position.set(0, 0.16 + (height - 0.22) / 2, -hd + 0.08);
   rearWall.receiveShadow = true;
   rearWall.castShadow = true;
   g.add(rearWall);
@@ -1246,11 +1247,11 @@ export function buildEssContainerShell(
     metalness: 0.76,
     roughness: 0.34
   });
-  const ribCount = Math.max(6, Math.floor(width / 1.4));
+  const ribCount = Math.max(5, Math.floor(width / 1.25));
   for (let i = 1; i < ribCount; i++) {
     const x = -hw + (i * width) / ribCount;
-    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.08, height - 0.3, 0.18), postMat);
-    rib.position.set(x, 0.16 + (height - 0.3) / 2, -hd + 0.08);
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.075, height - 0.28, 0.16), postMat);
+    rib.position.set(x, 0.16 + (height - 0.28) / 2, -hd + 0.08);
     g.add(rib);
   }
 
@@ -1264,49 +1265,49 @@ export function buildEssContainerShell(
     depthWrite: false,
     side: THREE.DoubleSide
   });
-  [-hw + 0.08, hw - 0.08].forEach(x => {
-    const sideGlass = new THREE.Mesh(new THREE.PlaneGeometry(depth - 0.3, height - 0.45), glassMat);
+  [-hw + 0.07, hw - 0.07].forEach(x => {
+    const sideGlass = new THREE.Mesh(new THREE.PlaneGeometry(depth - 0.28, height - 0.4), glassMat);
     sideGlass.rotation.y = Math.PI / 2;
-    sideGlass.position.set(x, 0.16 + (height - 0.45) / 2, 0);
+    sideGlass.position.set(x, 0.16 + (height - 0.4) / 2, 0);
     sideGlass.renderOrder = 1;
     g.add(sideGlass);
   });
 
   // ISO container corner structural columns & corner castings
   [
-    [-hw + 0.11, -hd + 0.11],
-    [hw - 0.11, -hd + 0.11],
-    [-hw + 0.11, hd - 0.11],
-    [hw - 0.11, hd - 0.11]
+    [-hw + 0.1, -hd + 0.1],
+    [hw - 0.1, -hd + 0.1],
+    [-hw + 0.1, hd - 0.1],
+    [hw - 0.1, hd - 0.1]
   ].forEach(([x, z]) => {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, height, 0.22), postMat);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, height, 0.18), postMat);
     post.position.set(x, height / 2, z);
     post.castShadow = true;
     g.add(post);
 
-    const casting = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.28), curbMat);
-    casting.position.set(x, height - 0.06, z);
+    const casting = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.24), curbMat);
+    casting.position.set(x, height - 0.05, z);
     g.add(casting);
   });
 
   // Upper perimeter container roof frame beams (open skylight roof for unobstructed inspection)
-  const frontHeader = new THREE.Mesh(new THREE.BoxGeometry(width + 0.06, 0.18, 0.22), postMat);
-  frontHeader.position.set(0, height - 0.09, hd - 0.11);
+  const frontHeader = new THREE.Mesh(new THREE.BoxGeometry(width + 0.06, 0.16, 0.18), postMat);
+  frontHeader.position.set(0, height - 0.08, hd - 0.1);
   g.add(frontHeader);
 
-  const rearHeader = new THREE.Mesh(new THREE.BoxGeometry(width + 0.06, 0.2, 0.22), postMat);
-  rearHeader.position.set(0, height - 0.09, -hd + 0.11);
+  const rearHeader = new THREE.Mesh(new THREE.BoxGeometry(width + 0.06, 0.18, 0.18), postMat);
+  rearHeader.position.set(0, height - 0.08, -hd + 0.1);
   g.add(rearHeader);
 
-  [-hw + 0.11, hw - 0.11].forEach(x => {
-    const sideBeam = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.18, depth), postMat);
-    sideBeam.position.set(x, height - 0.09, 0);
+  [-hw + 0.1, hw - 0.1].forEach(x => {
+    const sideBeam = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, depth), postMat);
+    sideBeam.position.set(x, height - 0.08, 0);
     g.add(sideBeam);
   });
 
   // Subtle translucent skylight roof canopy panel
   const roofGlass = new THREE.Mesh(
-    new THREE.PlaneGeometry(width - 0.4, depth - 0.4),
+    new THREE.PlaneGeometry(width - 0.36, depth - 0.36),
     new THREE.MeshPhysicalMaterial({
       color: 0xe0f2fe,
       transparent: true,
@@ -1321,15 +1322,19 @@ export function buildEssContainerShell(
   roofGlass.renderOrder = 1;
   g.add(roofGlass);
 
-  // Full-width ESS-BOX-01 rolled-up status light crown bar on top front beam
+  // Full-width ESS rolled-up status light crown bar on top front beam
   const crownMat = new THREE.MeshStandardMaterial({
     color: 0x10b981,
     emissive: 0x059669,
     emissiveIntensity: 0.65,
     roughness: 0.22
   });
-  const crownBar = new THREE.Mesh(new THREE.BoxGeometry(width - 0.3, 0.09, 0.12), crownMat);
+  const crownBar = new THREE.Mesh(new THREE.BoxGeometry(width - 0.26, 0.09, 0.12), crownMat);
   crownBar.position.set(0, height + 0.04, hd - 0.04);
+  if (essCode) {
+    crownBar.userData.essCode = essCode;
+    crownBar.layers.set(1);
+  }
   g.add(crownBar);
 
   // Front safety hazard warning strip on deck edge
@@ -1338,14 +1343,14 @@ export function buildEssContainerShell(
     roughness: 0.65,
     metalness: 0.08
   });
-  const hazardStrip = new THREE.Mesh(new THREE.PlaneGeometry(width - 0.4, 0.16), hazardMat);
-  hazardStrip.position.set(0, 0.12, hd + 0.085);
+  const hazardStrip = new THREE.Mesh(new THREE.PlaneGeometry(width - 0.36, 0.15), hazardMat);
+  hazardStrip.position.set(0, 0.11, hd + 0.082);
   g.add(hazardStrip);
 
   return {
     group: g,
     crownMat,
-    labelAnchor: new THREE.Vector3(center.x, center.y + height + 0.55, center.z - hd + 0.2)
+    labelAnchor: new THREE.Vector3(center.x, center.y + height + 0.6, center.z - hd + 0.25)
   };
 }
 

@@ -2,22 +2,14 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Site, WorkOrder, FiveMinAvailabilityPoint } from '../../types';
 import { generateFiveMinutePointsForDate, timeToMinutes } from '../../utils/availabilityTimelineGenerator';
 import {
-  Calendar,
   Clock,
-  AlertTriangle,
-  CheckCircle2,
-  Filter,
-  Wrench,
   Search,
   Activity,
   ArrowRight,
-  Info,
   Layers,
-  Sparkles,
-  Zap,
   ZapOff,
-  Sliders,
-  Link2
+  HelpCircle,
+  X
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -51,6 +43,7 @@ interface FiveMinAvailabilityDotsViewProps {
   workOrders?: WorkOrder[];
   onNavigateTab: (tabIdx: number) => void;
   defaultDisplayFormat?: 'chart' | 'table' | 'all';
+  compactOverview?: boolean;
   // Linkage callbacks and controlled props
   timeWindow?: 'all' | 'fault_focus' | '00_06' | '06_12' | '12_18' | '18_24' | 'custom';
   onTimeWindowChange?: (window: 'all' | 'fault_focus' | '00_06' | '06_12' | '12_18' | '18_24' | 'custom') => void;
@@ -63,6 +56,11 @@ interface FiveMinAvailabilityDotsViewProps {
   onTimeRangeLinkageChange?: (info: FiveMinTimeRangeLinkageInfo) => void;
 }
 
+const fmtMin = (mins: number): string => {
+  const rounded = Math.round(mins * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
+};
+
 export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewProps> = ({
   site,
   activeDate,
@@ -70,6 +68,7 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
   workOrders = [],
   onNavigateTab,
   defaultDisplayFormat = 'chart',
+  compactOverview = false,
   timeWindow: propTimeWindow,
   onTimeWindowChange,
   customStartTime: propCustomStartTime,
@@ -80,8 +79,10 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
   onSelectPointIndex,
   onTimeRangeLinkageChange
 }) => {
-  // Selection mode for chart vs table: 'chart' (可用度打点与走势) | 'table' (打点明细表) | 'all' (全部展开)
+  // Selection mode for chart vs table: 'chart' | 'table' | 'all'
   const [displayMode, setDisplayMode] = useState<'chart' | 'table' | 'all'>(defaultDisplayFormat);
+  const [showKpiPanel, setShowKpiPanel] = useState<boolean>(!compactOverview);
+  const [showRuleTooltip, setShowRuleTooltip] = useState<boolean>(false);
 
   // Time window filter for 288 points
   const [internalTimeWindow, setInternalTimeWindow] = useState<'all' | 'fault_focus' | '00_06' | '06_12' | '12_18' | '18_24' | 'custom'>('fault_focus');
@@ -265,9 +266,13 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
     const workOrderCount = allPoints.filter(p => p.status === 'WORKORDER_ACTIVE').length;
     const maintenanceCount = allPoints.filter(p => p.status === 'MAINTENANCE').length;
     const ecoCount = allPoints.filter(p => Boolean(p.isEco)).length;
-    const totalEcoMinutes = allPoints.reduce((acc, p) => acc + (p.ecoMins || 0), 0);
-    const totalInterruptionMinutes = allPoints.reduce((acc, p) => acc + p.interruptionMins, 0);
-    
+    const totalEcoMinutes = Number(
+      allPoints.reduce((acc, p) => acc + (p.ecoMins || 0), 0).toFixed(1)
+    );
+    const totalInterruptionMinutes = Number(
+      allPoints.reduce((acc, p) => acc + p.interruptionMins, 0).toFixed(1)
+    );
+
     // Exact daily availability from 288 5-min dots (ECO minutes are fully exempt!)
     const finalDailyAvailability = Number(
       Math.max(0, Math.min(100, ((1440 - totalInterruptionMinutes) / 1440) * 100)).toFixed(2)
@@ -360,203 +365,192 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
 
   return (
     <div className="space-y-4">
-      {/* 5-Min Telemetry Standard Rule Banner */}
-      <div className="bg-gradient-to-r from-blue-50/90 to-indigo-50/70 border border-blue-200 rounded-lg p-3.5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-        <div className="flex items-start gap-2.5">
-          <div className="p-1.5 rounded-full bg-blue-600 text-white shrink-0 mt-0.5 shadow-xs">
-            <Zap className="w-3.5 h-3.5" />
-          </div>
-          <div>
-            <div className="font-bold text-slate-900 flex items-center gap-2">
-              <span>站点可用度 5 分钟高频打点标准规范 (Rule R7 & 5-Min Telemetry Standard)</span>
-              <span className="px-1.5 py-0.2 rounded bg-blue-100 text-blue-800 font-mono text-[10px] font-bold">
-                288 点/日
+      {/* Collapsible 7-Column KPI Breakdown Panel (hidden by default in compactOverview, disclosed on demand) */}
+      {showKpiPanel && (
+        <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-900">
+                5 分钟打点细分指标 ({activeDate})
+              </span>
+              <span className="text-[11px] font-mono tabular-nums text-slate-500">
+                288 点 / 1440 min
               </span>
             </div>
-            <p className="text-slate-600 mt-0.5 text-[11px] leading-relaxed">
-              系统以 5 分钟为一个完整采集打点周期，单日 24 小时严格切分为 <strong>288 个可用度离散打点</strong>。
-              每个点位实时计算 PCS 额定容量与实际可用容量比率；遇硬件故障或 PCare 工单处置时记录中断分钟数，最终换算当日整体可用度。
-            </p>
+            {compactOverview && (
+              <button
+                type="button"
+                onClick={() => setShowKpiPanel(false)}
+                className="text-xs text-slate-500 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>收起</span>
+              </button>
+            )}
           </div>
-        </div>
 
-        <div className="flex items-center gap-2 shrink-0 self-start md:self-auto">
-          <span className="text-slate-500 font-medium">当前打点日期:</span>
-          <select
-            value={activeDate}
-            onChange={e => onChangeDate(e.target.value)}
-            className="bg-white border border-slate-300 rounded px-2.5 py-1 text-slate-800 font-bold font-mono text-xs shadow-xs focus:outline-none focus:border-blue-500 cursor-pointer"
-          >
-            {(site.dailySnapshots || []).map(s => (
-              <option key={s.date} value={s.date}>
-                {s.date} (可用度: {s.availability}%)
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* 288 Dots High-Level KPIs */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3 text-xs">
-        <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-xs">
-          <span className="text-slate-500 font-medium">全天 5 分钟打点总数</span>
-          <div className="text-xl font-black font-mono text-slate-900 mt-0.5">
-            288 <span className="text-xs font-normal text-slate-400">点</span>
-          </div>
-          <div className="text-[10px] text-slate-400">1440分钟满格采样</div>
-        </div>
-
-        <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-xs">
-          <span className="text-slate-500 font-medium">正常满载打点 (100%)</span>
-          <div className="text-xl font-black font-mono text-emerald-600 mt-0.5">
-            {stats.normalCount} <span className="text-xs font-normal text-slate-400">点</span>
-          </div>
-          <div className="text-[10px] text-slate-400">
-            占比 {((stats.normalCount / 288) * 100).toFixed(1)}%
-          </div>
-        </div>
-
-        <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-xs">
-          <span className="text-slate-500 font-medium">故障停机打点 (0%)</span>
-          <div className="text-xl font-black font-mono text-red-600 mt-0.5">
-            {stats.interruptedCount} <span className="text-xs font-normal text-slate-400">点</span>
-          </div>
-          <div className="text-[10px] text-slate-400">硬件报警联锁停机</div>
-        </div>
-
-        <div className="p-3 bg-cyan-50/70 rounded-lg border border-cyan-200 shadow-xs">
-          <div className="text-cyan-900 font-semibold flex items-center justify-between">
-            <span>ECO 外因停机打点</span>
-            <ZapOff className="w-3.5 h-3.5 text-cyan-700" />
-          </div>
-          <div className="text-xl font-black font-mono text-cyan-800 mt-0.5">
-            {stats.ecoCount} <span className="text-xs font-normal text-cyan-600">点</span>
-          </div>
-          <div className="text-[10px] text-cyan-700 font-medium">免责 {stats.totalEcoMinutes} 分钟 · 不扣SLA</div>
-        </div>
-
-        <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-xs">
-          <span className="text-slate-500 font-medium">PCare 工单排查打点</span>
-          <div className="text-xl font-black font-mono text-amber-600 mt-0.5">
-            {stats.workOrderCount} <span className="text-xs font-normal text-slate-400">点</span>
-          </div>
-          <div className="text-[10px] text-slate-400">运维工程师排查中</div>
-        </div>
-
-        <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-xs">
-          <span className="text-slate-500 font-medium">累积扣减等效中断</span>
-          <div className="text-xl font-black font-mono text-red-600 mt-0.5">
-            {stats.totalInterruptionMinutes} <span className="text-xs font-normal text-slate-400">分</span>
-          </div>
-          <div className="text-[10px] text-slate-400">等效影响时长</div>
-        </div>
-
-        <div className="p-3 bg-white rounded-lg border border-slate-200 shadow-xs">
-          <span className="text-slate-500 font-medium">当日 5 分钟换算可用度</span>
-          <div
-            className={`text-xl font-black font-mono mt-0.5 ${
-              stats.isBreached ? 'text-red-600' : 'text-emerald-600'
-            }`}
-          >
-            {stats.finalDailyAvailability}%
-          </div>
-          <div className="text-[10px] text-slate-400">
-            SLA 阈值: {site.slaThreshold}%
-          </div>
-        </div>
-      </div>
-
-      {/* Selection Mode Switcher: 可用度打点与走势 (图表) vs 打点明细表 (列表) */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="p-1.5 rounded-lg bg-blue-50 text-blue-600">
-            <Sliders className="w-4 h-4" />
-          </div>
-          <div>
-            <span className="text-xs font-bold text-slate-900">展示形式选择</span>
-          </div>
-        </div>
-
-        {/* Segmented Mode Selector */}
-        <div className="inline-flex items-center p-1 bg-slate-100 rounded-lg border border-slate-200/80 shrink-0">
-          <button
-            type="button"
-            onClick={() => setDisplayMode('chart')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
-              displayMode === 'chart'
-                ? 'bg-white text-blue-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Activity className="w-3.5 h-3.5 text-blue-600" />
-            <span>图表：可用度打点与走势</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDisplayMode('table')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
-              displayMode === 'table'
-                ? 'bg-white text-blue-700 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 text-indigo-600" />
-            <span>列表：打点明细表</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-blue-100 text-blue-800 font-mono font-normal">
-              288点
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDisplayMode('all')}
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium transition-all ${
-              displayMode === 'all'
-                ? 'bg-white text-slate-800 shadow-xs font-bold'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-            title="同时并列查看图表走势与明细表"
-          >
-            <span>全部展开</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 5-Min Availability Timeline Chart (图表展示：可用度打点与走势) */}
-      {(displayMode === 'chart' || displayMode === 'all') && (
-        <div className="bg-white border border-slate-200 rounded-lg p-5 shadow-sm space-y-3">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-2.5 border-b border-slate-100">
-            <div>
-              <h4 className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                <Clock className="w-4 h-4 text-blue-600" />
-                <span>可用度打点与走势（{activeDate} 逐点时序 5 分钟打点与状态走势）</span>
-                <span className="px-2 py-0.2 rounded bg-slate-100 text-slate-700 font-mono text-[10px]">
-                  {chartPoints.length} / 288 点已渲染
-                </span>
-              </h4>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-xs">
+            <div className="p-3 bg-slate-50/70 rounded-md border border-slate-200/80">
+              <span className="text-slate-500">全天打点总数</span>
+              <div className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-1">
+                288 <span className="text-[11px] font-normal text-slate-400">点</span>
+              </div>
+              <div className="text-[11px] text-slate-400">1440分钟采样</div>
             </div>
 
-          {/* Time Window Buttons */}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
-              <Link2 className="w-3 h-3 text-blue-600" />
-              <span>时段联动核心设备</span>
-            </span>
-            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded text-xs flex-wrap">
+            <div className="p-3 bg-slate-50/70 rounded-md border border-slate-200/80">
+              <span className="text-slate-500">正常满载 (100%)</span>
+              <div className="text-lg font-bold font-mono tabular-nums text-emerald-600 mt-1">
+                {stats.normalCount} <span className="text-[11px] font-normal text-slate-400">点</span>
+              </div>
+              <div className="text-[11px] font-mono tabular-nums text-slate-400">
+                占比 {((stats.normalCount / 288) * 100).toFixed(1)}%
+              </div>
+            </div>
+
+            <div className="p-3 bg-slate-50/70 rounded-md border border-slate-200/80">
+              <span className="text-slate-500">故障停机 (0%)</span>
+              <div className="text-lg font-bold font-mono tabular-nums text-red-600 mt-1">
+                {stats.interruptedCount} <span className="text-[11px] font-normal text-slate-400">点</span>
+              </div>
+              <div className="text-[11px] text-slate-400">硬件报警联锁</div>
+            </div>
+
+            <div className="p-3 bg-slate-50/70 rounded-md border border-slate-200/80">
+              <span className="text-slate-500">ECO 外因免责</span>
+              <div className="text-lg font-bold font-mono tabular-nums text-cyan-700 mt-1">
+                {stats.ecoCount} <span className="text-[11px] font-normal text-slate-400">点</span>
+              </div>
+              <div className="text-[11px] font-mono tabular-nums text-cyan-700">
+                免责 {fmtMin(stats.totalEcoMinutes)} min
+              </div>
+            </div>
+
+            <div className="p-3 bg-slate-50/70 rounded-md border border-slate-200/80">
+              <span className="text-slate-500">PCare 工单排查</span>
+              <div className="text-lg font-bold font-mono tabular-nums text-amber-600 mt-1">
+                {stats.workOrderCount} <span className="text-[11px] font-normal text-slate-400">点</span>
+              </div>
+              <div className="text-[11px] text-slate-400">运维处置中</div>
+            </div>
+
+            <div className="p-3 bg-slate-50/70 rounded-md border border-slate-200/80">
+              <span className="text-slate-500">扣减等效中断</span>
+              <div className="text-lg font-bold font-mono tabular-nums text-red-600 mt-1">
+                {fmtMin(stats.totalInterruptionMinutes)}{' '}
+                <span className="text-[11px] font-normal text-slate-400">min</span>
+              </div>
+              <div className="text-[11px] text-slate-400">等效影响时长</div>
+            </div>
+
+            <div className="p-3 bg-slate-50/70 rounded-md border border-slate-200/80">
+              <span className="text-slate-500">当日换算可用度</span>
+              <div
+                className={`text-lg font-bold font-mono tabular-nums mt-1 ${
+                  stats.isBreached ? 'text-red-600' : 'text-emerald-600'
+                }`}
+              >
+                {stats.finalDailyAvailability.toFixed(2)}%
+              </div>
+              <div className="text-[11px] font-mono tabular-nums text-slate-400">
+                SLA {site.slaThreshold.toFixed(2)}%
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 5-Min Availability Timeline Chart (Core Above-the-Fold Chart) */}
+      {(displayMode === 'chart' || displayMode === 'all') && (
+        <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h4 className="text-sm font-semibold text-slate-900">
+                5 分钟可用度打点走势
+              </h4>
+              <div className="relative inline-flex items-center">
+                <button
+                  type="button"
+                  onClick={() => setShowRuleTooltip(prev => !prev)}
+                  onMouseEnter={() => setShowRuleTooltip(true)}
+                  onMouseLeave={() => setShowRuleTooltip(false)}
+                  aria-label="5分钟打点标准说明"
+                  className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                </button>
+                {showRuleTooltip && (
+                  <div className="absolute left-0 top-6 z-40 w-80 bg-white border border-slate-200 rounded-lg shadow-lg p-3 text-xs text-slate-700 space-y-1">
+                    <div className="font-semibold text-slate-900">
+                      5 分钟打点规范 (288 点/日)
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      单日 24 小时按 5 分钟步长切分为 288 点，按 PCS 实际可用容量比率计算点位可用度；ECO 外因停机核免不计入扣减。
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Compact Inline Date Switcher */}
+              <select
+                value={activeDate}
+                onChange={e => onChangeDate(e.target.value)}
+                aria-label="选择打点日期"
+                className="bg-white border border-slate-300 rounded-md px-2.5 py-1 text-slate-900 font-medium font-mono tabular-nums text-xs focus:outline-none focus:border-blue-600 cursor-pointer"
+              >
+                {(site.dailySnapshots || []).map(s => (
+                  <option key={s.date} value={s.date}>
+                    {s.date} · {s.availability.toFixed(2)}%
+                  </option>
+                ))}
+              </select>
+
+              <span className="text-xs font-mono tabular-nums text-slate-500">
+                当日 {stats.finalDailyAvailability.toFixed(2)}% · 扣减 {fmtMin(stats.totalInterruptionMinutes)} min
+              </span>
+            </div>
+
+            {/* Right Controls: Progressive Disclosure Secondary Tabs + Time Windows */}
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Secondary View Switches */}
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowKpiPanel(prev => !prev)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                    showKpiPanel
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  7项细分
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDisplayMode(displayMode === 'table' ? 'chart' : 'table')}
+                  className="px-2.5 py-1 rounded-md text-xs font-medium bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  288点明细表
+                </button>
+              </div>
+
+              <div className="h-4 w-px bg-slate-200 hidden sm:block" />
+
+              {/* Time Window Filter Strip */}
+              <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-md text-xs flex-wrap">
               <button
                 type="button"
                 onClick={() => {
                   handleTimeWindowChange('fault_focus');
                   handleSelectPointIndex(null);
                 }}
-                className={`px-2 py-1 rounded transition-colors ${
+                className={`px-2 py-1 rounded transition-colors cursor-pointer ${
                   effectiveTimeWindow === 'fault_focus'
-                    ? 'bg-white text-blue-700 shadow-xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                    : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
-                异常重点时段
+                异常聚焦
               </button>
               <button
                 type="button"
@@ -564,13 +558,13 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
                   handleTimeWindowChange('all');
                   handleSelectPointIndex(null);
                 }}
-                className={`px-2 py-1 rounded transition-colors ${
+                className={`px-2 py-1 rounded transition-colors cursor-pointer ${
                   effectiveTimeWindow === 'all'
-                    ? 'bg-white text-blue-700 shadow-xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                    : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
-                全天288点
+                全天
               </button>
               <button
                 type="button"
@@ -578,13 +572,13 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
                   handleTimeWindowChange('00_06');
                   handleSelectPointIndex(null);
                 }}
-                className={`px-2 py-1 rounded transition-colors ${
+                className={`px-2 py-1 rounded transition-colors font-mono tabular-nums cursor-pointer ${
                   effectiveTimeWindow === '00_06'
-                    ? 'bg-white text-blue-700 shadow-xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                    : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
-                00-06时 (72点)
+                00-06
               </button>
               <button
                 type="button"
@@ -592,13 +586,13 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
                   handleTimeWindowChange('06_12');
                   handleSelectPointIndex(null);
                 }}
-                className={`px-2 py-1 rounded transition-colors ${
+                className={`px-2 py-1 rounded transition-colors font-mono tabular-nums cursor-pointer ${
                   effectiveTimeWindow === '06_12'
-                    ? 'bg-white text-blue-700 shadow-xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                    : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
-                06-12时 (72点)
+                06-12
               </button>
               <button
                 type="button"
@@ -606,13 +600,13 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
                   handleTimeWindowChange('12_18');
                   handleSelectPointIndex(null);
                 }}
-                className={`px-2 py-1 rounded transition-colors ${
+                className={`px-2 py-1 rounded transition-colors font-mono tabular-nums cursor-pointer ${
                   effectiveTimeWindow === '12_18'
-                    ? 'bg-white text-blue-700 shadow-xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                    : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
-                12-18时 (72点)
+                12-18
               </button>
               <button
                 type="button"
@@ -620,13 +614,13 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
                   handleTimeWindowChange('18_24');
                   handleSelectPointIndex(null);
                 }}
-                className={`px-2 py-1 rounded transition-colors ${
+                className={`px-2 py-1 rounded transition-colors font-mono tabular-nums cursor-pointer ${
                   effectiveTimeWindow === '18_24'
-                    ? 'bg-white text-blue-700 shadow-xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                    : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
-                18-24时 (72点)
+                18-24
               </button>
               <button
                 type="button"
@@ -634,13 +628,13 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
                   handleTimeWindowChange('custom');
                   handleSelectPointIndex(null);
                 }}
-                className={`px-2 py-1 rounded transition-colors ${
+                className={`px-2 py-1 rounded transition-colors cursor-pointer ${
                   effectiveTimeWindow === 'custom'
-                    ? 'bg-white text-blue-700 shadow-xs font-bold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                    : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
-                自定义时段
+                自定义
               </button>
             </div>
           </div>
@@ -802,29 +796,29 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
                           <div className="flex items-center justify-between">
                             <span className="text-slate-500">点位可用度:</span>
                             <span
-                              className={`font-mono font-bold ${
+                              className={`font-mono tabular-nums font-bold ${
                                 pt.availability < site.slaThreshold ? 'text-red-600' : 'text-emerald-600'
                               }`}
                             >
-                              {pt.availability}%
+                              {pt.availability.toFixed(2)}%
                             </span>
                           </div>
                           <div className="flex items-center justify-between">
                             <span className="text-slate-500">当日累计可用度:</span>
-                            <span className="font-mono text-indigo-600 font-semibold">
-                              {pt.cumulativeDayAvailability}%
+                            <span className="font-mono tabular-nums text-slate-900 font-semibold">
+                              {pt.cumulativeDayAvailability.toFixed(2)}%
                             </span>
                           </div>
                           <div className="flex items-center justify-between">
                             <span className="text-slate-500">PCS 可用容量:</span>
-                            <span className="font-mono text-slate-700">
+                            <span className="font-mono tabular-nums text-slate-700">
                               {pt.pcsAvailableKw} / {pt.pcsTotalKw} kW
                             </span>
                           </div>
                           <div className="flex items-center justify-between">
                             <span className="text-slate-500">等效扣减:</span>
-                            <span className="font-mono text-slate-700">
-                              {pt.interruptionMins} 分钟
+                            <span className="font-mono tabular-nums text-slate-700">
+                              {fmtMin(pt.interruptionMins)} 分钟
                             </span>
                           </div>
 
@@ -953,21 +947,20 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
 
       {/* Point Detail Callout (When selected) */}
       {selectedPoint && (
-        <div className="bg-blue-50/70 border border-blue-200 rounded-lg p-3.5 text-xs space-y-2">
+        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 text-xs space-y-2">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-blue-600" />
-              <span className="font-bold text-slate-900">
-                已锁定 5 分钟打点: 点位 #{selectedPoint.index + 1} ({selectedPoint.timestamp})
+              <span className="font-semibold text-slate-900 font-mono tabular-nums">
+                已锁定点位 #{selectedPoint.index + 1} ({selectedPoint.timestamp})
               </span>
-              <span className={`px-2 py-0.2 rounded font-bold text-[10px] ${
+              <span className={`font-medium text-xs ${
                 selectedPoint.status === 'NORMAL'
-                  ? 'bg-emerald-100 text-emerald-800'
+                  ? 'text-emerald-600'
                   : selectedPoint.status === 'FAULT_TRIP'
-                  ? 'bg-red-100 text-red-800'
-                  : 'bg-amber-100 text-amber-800'
+                  ? 'text-red-600'
+                  : 'text-amber-600'
               }`}>
-                {selectedPoint.statusLabel}
+                · {selectedPoint.statusLabel}
               </span>
             </div>
 
@@ -976,25 +969,26 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
                 <button
                   type="button"
                   onClick={() => setDisplayMode('chart')}
-                  className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-xs font-semibold flex items-center gap-1 shadow-2xs transition-colors"
+                  className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
                 >
-                  <Activity className="w-3.5 h-3.5" />
-                  <span>在图表走势中定位此点</span>
+                  <Activity className="w-3.5 h-3.5 text-slate-500" />
+                  <span>在走势图中定位</span>
                 </button>
               )}
               {displayMode === 'chart' && (
                 <button
                   type="button"
                   onClick={() => setDisplayMode('table')}
-                  className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-xs font-semibold flex items-center gap-1 transition-colors"
+                  className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
                 >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>在打点明细表中查看</span>
+                  <Layers className="w-3.5 h-3.5 text-slate-500" />
+                  <span>查看明细表</span>
                 </button>
               )}
               <button
+                type="button"
                 onClick={() => handleSelectPointIndex(null)}
-                className="text-[11px] text-slate-500 hover:text-slate-800 underline"
+                className="text-xs text-slate-500 hover:text-slate-900 underline cursor-pointer"
               >
                 取消锁定
               </button>
@@ -1003,37 +997,40 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-1">
             <div>
-              <span className="text-slate-500">点位可用度:</span>
-              <div className="font-mono font-bold text-slate-900">{selectedPoint.availability}%</div>
-            </div>
-            <div>
-              <span className="text-slate-500">PCS 可用容量:</span>
-              <div className="font-mono font-bold text-slate-900">
-                {selectedPoint.pcsAvailableKw} kW / {selectedPoint.pcsTotalKw} kW
+              <span className="text-slate-500">点位可用度</span>
+              <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
+                {selectedPoint.availability.toFixed(2)}%
               </div>
             </div>
             <div>
-              <span className="text-slate-500">等效扣减时长:</span>
-              <div className="font-mono font-bold text-red-600">
-                {selectedPoint.interruptionMins} 分钟 / 5分钟周期
+              <span className="text-slate-500">PCS 可用容量</span>
+              <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
+                {selectedPoint.pcsAvailableKw} / {selectedPoint.pcsTotalKw} kW
               </div>
             </div>
             <div>
-              <span className="text-slate-500">当日累计达标率:</span>
-              <div className="font-mono font-bold text-indigo-600">
-                {selectedPoint.cumulativeDayAvailability}%
+              <span className="text-slate-500">等效扣减时长</span>
+              <div className="font-mono tabular-nums font-semibold text-red-600 mt-0.5">
+                {fmtMin(selectedPoint.interruptionMins)} min / 5min
+              </div>
+            </div>
+            <div>
+              <span className="text-slate-500">当日累计达标率</span>
+              <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
+                {selectedPoint.cumulativeDayAvailability.toFixed(2)}%
               </div>
             </div>
           </div>
 
           {selectedPoint.faultEventTitle && (
-            <div className="text-[11px] text-red-700 bg-red-50 p-2 rounded border border-red-200 flex items-center justify-between">
-              <span>关联中断告警: {selectedPoint.faultEventTitle}</span>
+            <div className="text-xs text-red-600 bg-white px-3 py-2 rounded border border-slate-200 flex items-center justify-between">
+              <span>关联中断告警：{selectedPoint.faultEventTitle}</span>
               <button
+                type="button"
                 onClick={() => onNavigateTab(1)}
-                className="text-red-700 hover:underline font-semibold"
+                className="text-blue-600 hover:underline font-medium cursor-pointer"
               >
-                下钻中断告警 &rarr;
+                下钻中断告警 →
               </button>
             </div>
           )}
@@ -1042,55 +1039,73 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
 
       {/* 288 Dots Grid / Table Inspection Section (列表展示：打点明细表) */}
       {(displayMode === 'table' || displayMode === 'all') && (
-        <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-sm space-y-3">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-100">
-            <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-blue-600" />
-              <span className="text-xs font-bold text-slate-900">
-                打点明细表（{activeDate} 全量 288 点位高精度台账清单）
+            <div className="flex items-center gap-2.5">
+              <Layers className="w-4 h-4 text-slate-600" />
+              <span className="text-sm font-semibold text-slate-900">
+                288 点打点明细表
               </span>
+              <span className="text-xs font-mono tabular-nums text-slate-500">
+                {activeDate}
+              </span>
+              {displayMode === 'table' && (
+                <button
+                  type="button"
+                  onClick={() => setDisplayMode('chart')}
+                  className="ml-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  <Activity className="w-3.5 h-3.5 text-slate-500" />
+                  <span>返回趋势图</span>
+                </button>
+              )}
             </div>
 
           {/* Table Filters */}
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center bg-slate-100 p-0.5 rounded text-xs font-medium">
+            <div className="flex items-center bg-slate-100 p-0.5 rounded-md text-xs font-medium">
               <button
+                type="button"
                 onClick={() => setStatusFilter('all')}
-                className={`px-2 py-0.5 rounded transition-colors ${
-                  statusFilter === 'all' ? 'bg-white text-blue-700 shadow-xs font-bold' : 'text-slate-600 hover:text-slate-900'
+                className={`px-2 py-0.5 rounded transition-colors tabular-nums cursor-pointer ${
+                  statusFilter === 'all' ? 'bg-white text-slate-900 shadow-xs font-semibold' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 全部 ({allPoints.length})
               </button>
               <button
+                type="button"
                 onClick={() => setStatusFilter('interrupted')}
-                className={`px-2 py-0.5 rounded transition-colors ${
-                  statusFilter === 'interrupted' ? 'bg-white text-red-700 shadow-xs font-bold' : 'text-slate-600 hover:text-slate-900'
+                className={`px-2 py-0.5 rounded transition-colors tabular-nums cursor-pointer ${
+                  statusFilter === 'interrupted' ? 'bg-white text-red-600 shadow-xs font-semibold' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 故障中断 ({stats.interruptedCount})
               </button>
               <button
+                type="button"
                 onClick={() => setStatusFilter('eco')}
-                className={`px-2 py-0.5 rounded transition-colors flex items-center gap-1 ${
-                  statusFilter === 'eco' ? 'bg-white text-cyan-800 shadow-xs font-bold' : 'text-slate-600 hover:text-slate-900'
+                className={`px-2 py-0.5 rounded transition-colors flex items-center gap-1 tabular-nums cursor-pointer ${
+                  statusFilter === 'eco' ? 'bg-white text-cyan-700 shadow-xs font-semibold' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <ZapOff className="w-3 h-3 text-cyan-600" />
+                <ZapOff className="w-3 h-3 text-cyan-700" />
                 <span>ECO外因 ({stats.ecoCount})</span>
               </button>
               <button
+                type="button"
                 onClick={() => setStatusFilter('workorder')}
-                className={`px-2 py-0.5 rounded transition-colors ${
-                  statusFilter === 'workorder' ? 'bg-white text-amber-700 shadow-xs font-bold' : 'text-slate-600 hover:text-slate-900'
+                className={`px-2 py-0.5 rounded transition-colors tabular-nums cursor-pointer ${
+                  statusFilter === 'workorder' ? 'bg-white text-amber-600 shadow-xs font-semibold' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 工单处置 ({stats.workOrderCount})
               </button>
               <button
+                type="button"
                 onClick={() => setStatusFilter('normal')}
-                className={`px-2 py-0.5 rounded transition-colors ${
-                  statusFilter === 'normal' ? 'bg-white text-emerald-700 shadow-xs font-bold' : 'text-slate-600 hover:text-slate-900'
+                className={`px-2 py-0.5 rounded transition-colors tabular-nums cursor-pointer ${
+                  statusFilter === 'normal' ? 'bg-white text-emerald-600 shadow-xs font-semibold' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 正常 ({stats.normalCount})
@@ -1105,7 +1120,7 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
                 placeholder="搜索时间如 09:15..."
                 value={searchTime}
                 onChange={e => setSearchTime(e.target.value)}
-                className="pl-7 pr-2.5 py-1 text-xs border border-slate-300 rounded bg-slate-50 focus:bg-white focus:outline-none focus:border-blue-500 w-36"
+                className="pl-7 pr-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:border-blue-600 w-36"
               />
             </div>
 
@@ -1158,30 +1173,30 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
                   >
                     <td className="py-1.5 px-3 text-slate-500">#{pt.index + 1}</td>
                     <td className="py-1.5 px-3 font-semibold text-slate-800">{pt.time}</td>
-                    <td className="py-1.5 px-3">
+                    <td className="py-1.5 px-3 font-mono tabular-nums">
                       <span
-                        className={`font-bold ${
+                        className={`font-semibold ${
                           pt.availability < site.slaThreshold ? 'text-red-600' : 'text-emerald-600'
                         }`}
                       >
-                        {pt.availability}%
+                        {pt.availability.toFixed(2)}%
                       </span>
                     </td>
                     <td className="py-1.5 px-3">
                       <span
-                        className={`px-1.5 py-0.2 rounded text-[10px] font-sans font-bold ${
+                        className={`text-xs font-sans font-medium ${
                           pt.isEco
-                            ? 'bg-cyan-100 text-cyan-800 border border-cyan-300 flex items-center gap-1 w-fit'
+                            ? 'text-cyan-700 inline-flex items-center gap-1'
                             : pt.status === 'NORMAL'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            ? 'text-emerald-600'
                             : pt.status === 'FAULT_TRIP'
-                            ? 'bg-red-50 text-red-700 border border-red-200'
-                            : 'bg-amber-50 text-amber-700 border border-amber-200'
+                            ? 'text-red-600'
+                            : 'text-amber-600'
                         }`}
                       >
                         {pt.isEco ? (
                           <>
-                            <ZapOff className="w-2.5 h-2.5 text-cyan-700" />
+                            <ZapOff className="w-3 h-3 text-cyan-700" />
                             <span>ECO外因停机</span>
                           </>
                         ) : (
@@ -1189,20 +1204,20 @@ export const FiveMinAvailabilityDotsView: React.FC<FiveMinAvailabilityDotsViewPr
                         )}
                       </span>
                     </td>
-                    <td className="py-1.5 px-3 text-slate-700">
+                    <td className="py-1.5 px-3 font-mono tabular-nums text-slate-700">
                       {pt.pcsAvailableKw} / {pt.pcsTotalKw} kW
                     </td>
-                    <td className="py-1.5 px-3 text-slate-700">
+                    <td className="py-1.5 px-3 font-mono tabular-nums text-slate-700">
                       {pt.isEco ? (
-                        <span className="text-cyan-700 font-bold">免责 0 分钟 (外因)</span>
+                        <span className="text-cyan-700 font-medium">免责 0 min</span>
                       ) : pt.interruptionMins > 0 ? (
-                        <span className="text-red-600 font-bold">-{pt.interruptionMins} 分钟</span>
+                        <span className="text-red-600 font-semibold">-{fmtMin(pt.interruptionMins)} min</span>
                       ) : (
-                        <span className="text-slate-400">0 分钟</span>
+                        <span className="text-slate-400">0 min</span>
                       )}
                     </td>
-                    <td className="py-1.5 px-3 text-indigo-600 font-semibold">
-                      {pt.cumulativeDayAvailability}%
+                    <td className="py-1.5 px-3 font-mono tabular-nums text-slate-900 font-medium">
+                      {pt.cumulativeDayAvailability.toFixed(2)}%
                     </td>
                     <td className="py-1.5 px-3 font-sans text-slate-600 text-[11px] truncate max-w-[240px]">
                       {pt.hasFaultEvent ? (

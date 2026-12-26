@@ -1,16 +1,20 @@
 @import "tailwindcss";
 
+@theme {
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
 @layer base {
   * {
     box-sizing: border-box;
   }
-  
+
   body {
-    background-color: #f0f2f5;
-    color: #1e293b;
+    background-color: #fafbfd;
+    color: #0f172a;
     font-family: "Plus Jakarta Sans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
   }
-  
+
   /* Custom modern slim scrollbars for technical data grid */
   ::-webkit-scrollbar {
     width: 6px;
@@ -27,4 +31,146 @@
     background: #94a3b8;
   }
 }
+
+/* Swiss architectural subtle grid backdrop */
+.swiss-hairline-grid {
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.042) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.042) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+/* Homepage restrained enterprise-tech visual effects */
+@keyframes aurora-drift-a {
+  0%,
+  100% {
+    transform: translate3d(-5%, -6%, 0) scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(7%, 5%, 0) scale(1.1);
+    opacity: 0.95;
+  }
+}
+
+@keyframes aurora-drift-b {
+  0%,
+  100% {
+    transform: translate3d(5%, 6%, 0) scale(1.06);
+    opacity: 0.62;
+  }
+  50% {
+    transform: translate3d(-6%, -5%, 0) scale(0.95);
+    opacity: 0.88;
+  }
+}
+
+@keyframes aurora-drift-c {
+  0%,
+  100% {
+    transform: translate3d(0%, 4%, 0) scale(1);
+    opacity: 0.5;
+  }
+  50% {
+    transform: translate3d(-4%, -6%, 0) scale(1.08);
+    opacity: 0.78;
+  }
+}
+
+.home-aurora-blob-a {
+  animation: aurora-drift-a 14s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  will-change: transform, opacity;
+}
+
+.home-aurora-blob-b {
+  animation: aurora-drift-b 18s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  will-change: transform, opacity;
+}
+
+.home-aurora-blob-c {
+  animation: aurora-drift-c 16s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  will-change: transform, opacity;
+}
+
+.home-hero-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.1) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.1) 1px, transparent 1px);
+  background-size: 40px 40px;
+  mask-image: radial-gradient(ellipse 85% 90% at 35% 50%, #000 30%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 85% 90% at 35% 50%, #000 30%, transparent 100%);
+}
+
+.home-hero-grid-light {
+  background-image:
+    linear-gradient(to right, rgba(11, 31, 58, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(11, 31, 58, 0.055) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 92% 95% at 38% 45%, #000 35%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 92% 95% at 38% 45%, #000 35%, transparent 100%);
+}
+
+/* Precision Swiss light-canvas spotlight & flowing border glow (zero React re-renders) */
+.spotlight-card {
+  position: relative;
+  isolation: isolate;
+}
+
+.spotlight-card-surface {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  background: radial-gradient(
+    300px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(37, 99, 235, 0.115),
+    rgba(14, 165, 233, 0.055) 42%,
+    transparent 74%
+  );
+  z-index: 0;
+}
+
+.spotlight-card-border {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  background: radial-gradient(
+    260px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(29, 78, 216, 0.95),
+    rgba(14, 165, 233, 0.72) 38%,
+    rgba(11, 31, 58, 0.14) 68%,
+    transparent 82%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  z-index: 2;
+}
+
+.spotlight-card:hover .spotlight-card-surface,
+.spotlight-card:hover .spotlight-card-border,
+.spotlight-card:focus-visible .spotlight-card-border {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-aurora-blob-a,
+  .home-aurora-blob-b,
+  .home-aurora-blob-c {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
 

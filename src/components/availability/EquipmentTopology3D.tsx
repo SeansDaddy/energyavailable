@@ -35,6 +35,12 @@ import {
   Zap
 } from 'lucide-react';
 
+export interface TwinFocusRequest {
+  type: 'subarray' | 'ess';
+  code: string;
+  ts: number;
+}
+
 interface EquipmentTopology3DProps {
   site: Site;
   transformer: PeriodDeviceStatus;
@@ -47,9 +53,10 @@ interface EquipmentTopology3DProps {
   onSelectDevice: (code: string) => void;
   selectedPackCode?: string | null;
   onSelectPack?: (clusterCode: string, packCode: string) => void;
+  focusRequest?: TwinFocusRequest | null;
 }
 
-type CameraPreset = 'overview' | 'top' | 'fault' | 'pcs' | 'battery';
+type CameraPreset = 'overview' | 'top' | 'arr1' | 'arr2' | 'fault';
 type SceneTheme = 'light' | 'dark';
 
 interface LabelEntry {
@@ -66,10 +73,66 @@ interface LabelEntry {
   anchor: THREE.Vector3;
 }
 
+interface EssLabelEntry {
+  essCode: string;
+  essName: string;
+  subArrayCode: string;
+  clusterCount: number;
+  pcsCount: number;
+  totalPacks: number;
+  faultPacks: number;
+  warnPacks: number;
+  worstStatus: PeriodDeviceStatus['periodStatus'];
+  anchor: THREE.Vector3;
+}
+
+interface SubArrayLabelEntry {
+  subArrayCode: string;
+  subArrayName: string;
+  essCount: number;
+  clusterCount: number;
+  pcsCount: number;
+  totalPacks: number;
+  faultPacks: number;
+  warnPacks: number;
+  worstStatus: PeriodDeviceStatus['periodStatus'];
+  anchor: THREE.Vector3;
+}
+
+interface EssSceneGroup {
+  essCode: string;
+  essName: string;
+  subArrayCode: string;
+  subArrayName: string;
+  clusters: PeriodDeviceStatus[];
+  pcsUnits: PeriodDeviceStatus[];
+  crownMat: THREE.MeshStandardMaterial;
+  focusTarget: THREE.Vector3;
+  focusOffset: THREE.Vector3;
+  labelAnchor: THREE.Vector3;
+}
+
+interface SubArraySceneGroup {
+  subArrayCode: string;
+  subArrayName: string;
+  essCodes: string[];
+  focusTarget: THREE.Vector3;
+  focusOffset: THREE.Vector3;
+  labelAnchor: THREE.Vector3;
+}
+
 // Pre-allocated scratch math helpers (zero GC inside animation loop)
 const _projVec = new THREE.Vector3();
 const _targetPos = new THREE.Vector3();
 const _targetLook = new THREE.Vector3();
+
+const STATUS_RANK: Record<PeriodDeviceStatus['periodStatus'], number> = {
+  NORMAL: 0,
+  MAINTENANCE: 1,
+  ECO_STANDBY: 2,
+  WARNING: 3,
+  FAULT: 4
+};
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -97,12 +160,14 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
   inspectedCode,
   onSelectDevice,
   selectedPackCode = null,
-  onSelectPack
+  onSelectPack,
+  focusRequest = null
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasMountRef = useRef<HTMLDivElement>(null);
   const labelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const essLabelRef = useRef<HTMLButtonElement | null>(null);
+  const essLabelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const arrLabelRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const [webglError, setWebglError] = useState<string | null>(null);
   const [theme, setTheme] = useState<SceneTheme>('light');
@@ -114,7 +179,6 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
   const [hoveredCode, setHoveredCode] = useState<string | null>(null);
   const [hoveredPackCode, setHoveredPackCode] = useState<string | null>(null);
 
-  // Build stable list of all rendered devices
   const allDevices = useMemo(
     () => [transformer, ems, ...pcsList, hvac, ...bmsRacks],
     [transformer, ems, pcsList, hvac, bmsRacks]
@@ -130,6 +194,54 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
     [allDevices]
   );
 
+  // Detect whether we have the full 2 Sub-arrays × 4 ESS hierarchy
+  const subArrayGroups = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        subArrayCode: string;
+        subArrayName: string;
+        essMap: Map<string, { essCode: string; essName: string; clusters: PeriodDeviceStatus[] }>;
+      }
+    >();
+
+    bmsRacks.forEach(rack => {
+      const arrCode = rack.subArrayCode || 'ARR-01';
+      const arrName = rack.subArrayName || '1# 子阵';
+      const essCode = rack.essCode || 'ESS-BOX-01';
+      const essName = rack.essName || '1# 储能预制舱';
+
+      if (!map.has(arrCode)) {
+        map.set(arrCode, {
+          subArrayCode: arrCode,
+          subArrayName: arrName,
+          essMap: new Map()
+        });
+      }
+      const arr = map.get(arrCode)!;
+      if (!arr.essMap.has(essCode)) {
+        arr.essMap.set(essCode, {
+          essCode,
+          essName,
+          clusters: []
+        });
+      }
+      arr.essMap.get(essCode)!.clusters.push(rack);
+    });
+
+    return Array.from(map.values()).map(arr => ({
+      subArrayCode: arr.subArrayCode,
+      subArrayName: arr.subArrayName,
+      essList: Array.from(arr.essMap.values())
+    }));
+  }, [bmsRacks]);
+
+  const hasMultiSubArrays = subArrayGroups.length >= 2;
+  const totalEssCount = useMemo(
+    () => subArrayGroups.reduce((acc, arr) => acc + arr.essList.length, 0),
+    [subArrayGroups]
+  );
+
   const sceneKey = useMemo(
     () =>
       [
@@ -138,47 +250,12 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
         ems.deviceCode,
         hvac.deviceCode,
         pcsList.map(p => p.deviceCode).join(','),
-        bmsRacks.map(b => b.deviceCode).join(',')
+        bmsRacks.map(b => `${b.subArrayCode || ''}:${b.essCode || ''}:${b.deviceCode}`).join(',')
       ].join('|'),
     [site.id, transformer.deviceCode, ems.deviceCode, hvac.deviceCode, pcsList, bmsRacks]
   );
 
-  // Roll up ESS-BOX-01 container summary from BMS cluster racks & PACKs
-  const essSummary = useMemo(() => {
-    const essCode = bmsRacks[0]?.essCode || 'ESS-BOX-01';
-    let totalPacks = 0;
-    let faultPacks = 0;
-    let warnPacks = 0;
-    let worstStatus: PeriodDeviceStatus['periodStatus'] = 'NORMAL';
-    const rank: Record<PeriodDeviceStatus['periodStatus'], number> = {
-      NORMAL: 0,
-      MAINTENANCE: 1,
-      ECO_STANDBY: 2,
-      WARNING: 3,
-      FAULT: 4
-    };
-    bmsRacks.forEach(rack => {
-      if (rank[rack.periodStatus] > rank[worstStatus]) {
-        worstStatus = rack.periodStatus;
-      }
-      const packs = rack.packs || [];
-      totalPacks += packs.length || 8;
-      packs.forEach(p => {
-        if (p.status === 'FAULT') faultPacks++;
-        else if (p.status === 'WARNING') warnPacks++;
-      });
-    });
-    return {
-      essCode,
-      clusterCount: bmsRacks.length,
-      totalPacks,
-      faultPacks,
-      warnPacks,
-      worstStatus
-    };
-  }, [bmsRacks]);
-
-  // Keep latest callbacks & reactive states in refs so WebGL mount never resets
+  // Refs to keep latest reactive state inside WebGL effect without tearing down the canvas
   const onSelectRef = useRef(onSelectDevice);
   onSelectRef.current = onSelectDevice;
 
@@ -209,19 +286,20 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
   const allDevicesRef = useRef(allDevices);
   allDevicesRef.current = allDevices;
 
-  // Imperative handles exposed from Three.js effect to React handlers
   const apiRef = useRef<{
     applyStatusAndTheme: () => void;
     flyToPreset: (preset: CameraPreset) => void;
     flyToDevice: (code: string) => void;
+    flyToEss: (essCode: string) => void;
+    flyToSubArray: (subArrayCode: string) => void;
     setFlowVisible: (visible: boolean) => void;
-    updateLabelsVisibility: (visible: boolean) => void;
+    updateLabelsVisibility: () => void;
   } | null>(null);
 
-  // Labels metadata synced from scene layout
   const [labelEntries, setLabelEntries] = useState<LabelEntry[]>([]);
+  const [essLabelEntries, setEssLabelEntries] = useState<EssLabelEntry[]>([]);
+  const [subArrayLabelEntries, setSubArrayLabelEntries] = useState<SubArrayLabelEntry[]>([]);
 
-  // Initialize Three.js Digital Twin scene
   useEffect(() => {
     const mount = canvasMountRef.current;
     const container = containerRef.current;
@@ -264,49 +342,52 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
-    // Scene & Environment
+    // Scene & Studio Environment
     const scene = new THREE.Scene();
     const initialBg = themeRef.current === 'dark' ? 0x0f172a : 0xeef2f7;
     scene.background = new THREE.Color(initialBg);
-    scene.fog = new THREE.Fog(initialBg, 38, 92);
+    scene.fog = new THREE.Fog(initialBg, hasMultiSubArrays ? 48 : 38, hasMultiSubArrays ? 128 : 94);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envTarget.texture;
     pmremGenerator.dispose();
 
-    // Camera & Controls
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.2, 160);
-    camera.position.set(17, 15.5, 22);
+    // Camera & OrbitControls
+    const camera = new THREE.PerspectiveCamera(40, width / height, 0.2, 220);
+    if (hasMultiSubArrays) {
+      camera.position.set(20, 19.5, 29.5);
+    } else {
+      camera.position.set(17, 15.5, 22);
+    }
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 1.2, 1.2);
+    controls.target.set(0, 1.0, hasMultiSubArrays ? 1.8 : 1.2);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.07;
-    controls.minDistance = 5.5;
-    controls.maxDistance = 56;
+    controls.minDistance = 4.2;
+    controls.maxDistance = hasMultiSubArrays ? 78 : 56;
     controls.maxPolarAngle = Math.PI / 2 - 0.05;
     controls.update();
 
-    // Smooth camera transition state
     let transitionActive = false;
     const cancelTransition = () => {
       transitionActive = false;
     };
     controls.addEventListener('start', cancelTransition);
 
-    // Studio 3-Point Lighting Rig
+    // Studio 3-Point Lighting Rig (1 shadow caster)
     const hemiLight = new THREE.HemisphereLight(0xf1f5f9, 0x94a3b8, 1.05);
     scene.add(hemiLight);
 
     const keyLight = new THREE.DirectionalLight(0xfff4e0, 1.65);
-    keyLight.position.set(14, 24, 14);
+    keyLight.position.set(18, 28, 18);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.width = 2048;
     keyLight.shadow.mapSize.height = 2048;
     keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 65;
-    const d = 18;
+    keyLight.shadow.camera.far = 85;
+    const d = hasMultiSubArrays ? 26 : 18;
     keyLight.shadow.camera.left = -d;
     keyLight.shadow.camera.right = d;
     keyLight.shadow.camera.top = d;
@@ -315,37 +396,39 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
     keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.75);
-    rimLight.position.set(-16, 12, -16);
+    const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.72);
+    rimLight.position.set(-20, 14, -20);
     scene.add(rimLight);
 
-    // Procedural Textures
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const textures = createProceduralTextures(maxAniso);
 
-    // Extended Horizon Floor Plane (no floating indoor box void)
+    // Extended horizon ground plane
     const groundMat = new THREE.MeshStandardMaterial({
       color: themeRef.current === 'dark' ? 0x162032 : 0xe4eaf2,
       roughness: 0.94,
       metalness: 0.04
     });
-    const groundPlane = new THREE.Mesh(new THREE.PlaneGeometry(180, 180), groundMat);
+    const groundPlane = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), groundMat);
     groundPlane.rotation.x = -Math.PI / 2;
     groundPlane.position.y = -0.08;
     groundPlane.receiveShadow = true;
     scene.add(groundPlane);
 
-    // Technical Reference Grid
     const gridHelper = new THREE.GridHelper(
-      76,
-      38,
+      hasMultiSubArrays ? 110 : 76,
+      hasMultiSubArrays ? 55 : 38,
       themeRef.current === 'dark' ? 0x334155 : 0xb8c5d6,
       themeRef.current === 'dark' ? 0x1e293b : 0xcfd9e5
     );
     gridHelper.position.y = -0.05;
     scene.add(gridHelper);
 
-    // Station Main Concrete Apron Pad
+    // Main Concrete Station Apron Pad
+    const padW = hasMultiSubArrays ? 40.5 : 27.5;
+    const padD = hasMultiSubArrays ? 27.5 : 20.5;
+    const padCenterZ = hasMultiSubArrays ? 0.6 : 1.0;
+
     const stationPadMat = new THREE.MeshStandardMaterial({
       map: textures.concreteAlbedo,
       roughnessMap: textures.concreteRoughness,
@@ -353,27 +436,25 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
       roughness: 0.88,
       metalness: 0.06
     });
-    const stationPad = new THREE.Mesh(new THREE.BoxGeometry(27.5, 0.16, 20.5), stationPadMat);
-    stationPad.position.set(0, -0.08, 1.0);
+    const stationPad = new THREE.Mesh(new THREE.BoxGeometry(padW, 0.16, padD), stationPadMat);
+    stationPad.position.set(0, -0.08, padCenterZ);
     stationPad.receiveShadow = true;
     scene.add(stationPad);
 
-    // Subtle perimeter safety curb around station pad
     const apronBorder = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(27.52, 0.18, 20.52)),
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(padW + 0.04, 0.18, padD + 0.04)),
       new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.45 })
     );
-    apronBorder.position.set(0, -0.07, 1.0);
+    apronBorder.position.set(0, -0.07, padCenterZ);
     scene.add(apronBorder);
 
-    // Zone floor demarcation mats (clean industrial layout)
-    const addZoneOutline = (x: number, z: number, w: number, depth: number, color: number) => {
+    const addZoneOutline = (x: number, z: number, w: number, depth: number, color: number, opacity = 0.08) => {
       const geo = new THREE.PlaneGeometry(w, depth);
       geo.rotateX(-Math.PI / 2);
       const mat = new THREE.MeshBasicMaterial({
         color,
         transparent: true,
-        opacity: 0.08,
+        opacity,
         depthWrite: false,
         polygonOffset: true,
         polygonOffsetFactor: -1,
@@ -382,102 +463,30 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
       const zone = new THREE.Mesh(geo, mat);
       zone.position.set(x, 0.012, z);
       scene.add(zone);
+
+      // Subtle dashed/solid perimeter border for sub-array clarity
+      const borderGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(w, 0.02, depth));
+      const border = new THREE.LineSegments(
+        borderGeo,
+        new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.48 })
+      );
+      border.position.set(x, 0.02, z);
+      scene.add(border);
     };
-    addZoneOutline(0, -5.6, 24.0, 5.4, 0x6366f1); // HV & EMS Zone
-    addZoneOutline(0, 0.9, 17.5, 4.8, 0x3b82f6); // PCS Zone
-    addZoneOutline(0, 6.8, 21.0, 5.2, 0x0d9488); // BMS Container & HVAC Zone
 
     // -----------------------------------------------------------------------
-    // Build Equipment Rigs (3-Zone Spatial Digital Twin Layout)
+    // Build Equipment Rigs
     // -----------------------------------------------------------------------
     const rigs: EquipmentRig[] = [];
     const rigMap = new Map<string, EquipmentRig>();
+    const essSceneGroups: EssSceneGroup[] = [];
+    const essMap = new Map<string, EssSceneGroup>();
+    const subArraySceneGroups: SubArraySceneGroup[] = [];
+    const subArrayMap = new Map<string, SubArraySceneGroup>();
     const clickableBoxes: THREE.Mesh[] = [];
     const conduits: BusConduit[] = [];
     const pulses: EnergyPulse[] = [];
 
-    // Back row (Z = -5.6): PCC Gantry (left), Main Transformer (center), EMS Cabin (right)
-    const pccPos = new THREE.Vector3(-8.2, 0, -5.6);
-    const pccGantry = buildPccGantry(textures);
-    pccGantry.position.copy(pccPos);
-    scene.add(pccGantry);
-
-    const trPos = new THREE.Vector3(-0.2, 0, -5.6);
-    const trRig = buildTransformerRig(transformer, textures, trPos);
-    rigs.push(trRig);
-    rigMap.set(trRig.deviceCode, trRig);
-    scene.add(trRig.group);
-
-    const emsPos = new THREE.Vector3(8.2, 0, -5.6);
-    const emsRig = buildEmsRig(ems, textures, emsPos);
-    rigs.push(emsRig);
-    rigMap.set(emsRig.deviceCode, emsRig);
-    scene.add(emsRig.group);
-
-    // Middle row (Z = 0.8): Dynamic PCS Inverter Cabinets
-    const pcsCount = pcsList.length;
-    const pcsSpacing = pcsCount > 2 ? Math.min(5.2, 16 / pcsCount) : 6.4;
-    const pcsStartX = -((pcsCount - 1) * pcsSpacing) / 2;
-    const pcsRigs: EquipmentRig[] = [];
-
-    pcsList.forEach((pcs, idx) => {
-      const pos = new THREE.Vector3(pcsStartX + idx * pcsSpacing, 0, 0.8);
-      const rig = buildPcsRig(pcs, textures, pos);
-      rigs.push(rig);
-      pcsRigs.push(rig);
-      rigMap.set(rig.deviceCode, rig);
-      scene.add(rig.group);
-    });
-
-    // Front row (Z = 6.9): Cutaway Prefabricated ESS-BOX-01 Container + BMS Racks (8 PACKs each) + HVAC Chiller
-    const bmsCount = bmsRacks.length;
-    const bmsSpacing = 2.75;
-    const cabinWidth = Math.max(12.2, bmsCount * bmsSpacing + 1.6);
-    const cabinCenterX = -2.2;
-    const cabinCenterZ = 6.9;
-    const essShell = buildEssContainerShell(
-      new THREE.Vector3(cabinCenterX, 0, cabinCenterZ),
-      cabinWidth,
-      3.9,
-      textures
-    );
-    scene.add(essShell.group);
-
-    const bmsStartX = cabinCenterX - ((bmsCount - 1) * bmsSpacing) / 2;
-    const bmsRigs: EquipmentRig[] = [];
-    bmsRacks.forEach((rack, idx) => {
-      const pos = new THREE.Vector3(bmsStartX + idx * bmsSpacing, 0.16, cabinCenterZ - 0.15);
-      const rig = buildBmsRackRig(rack, textures, pos);
-      rigs.push(rig);
-      bmsRigs.push(rig);
-      rigMap.set(rig.deviceCode, rig);
-      scene.add(rig.group);
-    });
-
-    // HVAC Liquid-Cooling Chiller flanking the right side of ESS-BOX-01
-    const hvacPos = new THREE.Vector3(cabinCenterX + cabinWidth / 2 + 2.9, 0, cabinCenterZ);
-    const hvacRig = buildHvacRig(hvac, textures, hvacPos);
-    rigs.push(hvacRig);
-    rigMap.set(hvacRig.deviceCode, hvacRig);
-    scene.add(hvacRig.group);
-
-    // Register clickable hitboxes (equipment + individual 3D PACK drawers) & fault point lights
-    rigs.forEach(rig => {
-      clickableBoxes.push(rig.hitBox);
-      if (rig.packRigs) {
-        rig.packRigs.forEach(pr => clickableBoxes.push(pr.hitBox));
-      }
-      if (rig.device.periodStatus === 'FAULT') {
-        const pt = new THREE.PointLight(0xef4444, 0, 10, 1.8);
-        pt.position.set(0, 3.6, 0.6);
-        rig.group.add(pt);
-        rig.faultPointLight = pt;
-      }
-    });
-
-    // -----------------------------------------------------------------------
-    // 3D Electrical Busbars, Overhead Feeders, DC Raceways & Coolant Pipes
-    // -----------------------------------------------------------------------
     const registerConduit = (
       pts: THREE.Vector3[],
       radius: number,
@@ -495,141 +504,314 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
       });
     };
 
-    // 35kV Overhead catenary feeder: PCC Gantry → Transformer HV bushings
-    [-0.72, 0, 0.72].forEach(offset => {
-      registerConduit(
-        [
-          new THREE.Vector3(pccPos.x + 0.4, 3.65, pccPos.z + offset * 0.8),
-          new THREE.Vector3((pccPos.x + trPos.x) / 2, 3.1, pccPos.z + offset * 0.5),
-          new THREE.Vector3(trPos.x + offset, 3.42, trPos.z + 0.25)
-        ],
-        0.045,
-        0x7c3aed,
-        [transformer.deviceCode],
-        offset === 0,
-        0.28
-      );
-    });
+    if (hasMultiSubArrays) {
+      // =====================================================================
+      // 2 SUB-ARRAYS × 4 ESS CONTAINERS UTILITY-SCALE BESS SITE LAYOUT
+      // =====================================================================
+      addZoneOutline(0, -8.8, 34.0, 5.2, 0x6366f1, 0.07); // HV & EMS Utility Zone
 
-    // AC Busbar Spine (Indigo elevated bus duct)
-    const acBusZ = -2.4;
-    const acSpan = Math.max(8, pcsCount * pcsSpacing * 0.6);
-    registerConduit(
-      [
-        new THREE.Vector3(-acSpan, 0.35, acBusZ),
-        new THREE.Vector3(acSpan, 0.35, acBusZ)
-      ],
-      0.13,
-      0x4f46e5,
-      [transformer.deviceCode],
-      false
-    );
-    // Transformer LV → AC Busbar
-    registerConduit(
-      [
-        new THREE.Vector3(trPos.x, 0.9, trPos.z + 1.15),
-        new THREE.Vector3(trPos.x, 0.35, acBusZ + 0.1)
-      ],
-      0.11,
-      0x4f46e5,
-      [transformer.deviceCode],
-      true,
-      0.32
-    );
-    // AC Busbar → Each PCS
-    pcsRigs.forEach(pcsRig => {
-      const px = pcsRig.group.position.x;
+      const pccPos = new THREE.Vector3(-12.6, 0, -8.8);
+      const pccGantry = buildPccGantry(textures);
+      pccGantry.position.copy(pccPos);
+      scene.add(pccGantry);
+
+      const trPos = new THREE.Vector3(0, 0, -8.8);
+      const trRig = buildTransformerRig(transformer, textures, trPos);
+      rigs.push(trRig);
+      rigMap.set(trRig.deviceCode, trRig);
+      scene.add(trRig.group);
+
+      const emsPos = new THREE.Vector3(12.6, 0, -8.8);
+      const emsRig = buildEmsRig(ems, textures, emsPos);
+      rigs.push(emsRig);
+      rigMap.set(emsRig.deviceCode, emsRig);
+      scene.add(emsRig.group);
+
+      // Build a lookup of PCS units grouped by ESS (2:1 PCS-to-Cluster ratio → 4 PCS per ESS / 16 per Sub-array)
+      const pcsByEss = new Map<string, PeriodDeviceStatus[]>();
+      pcsList.forEach(p => {
+        const key = p.essCode || '__unassigned__';
+        if (!pcsByEss.has(key)) pcsByEss.set(key, []);
+        pcsByEss.get(key)!.push(p);
+      });
+
+      // Central Liquid-Cooling HVAC Chiller serving both sub-arrays
+      const hvacPos = new THREE.Vector3(0, 0, 5.2);
+      const hvacRig = buildHvacRig(hvac, textures, hvacPos);
+      rigs.push(hvacRig);
+      rigMap.set(hvacRig.deviceCode, hvacRig);
+      scene.add(hvacRig.group);
+
+      // AC Collector Spine connecting Transformer → left & right Sub-array PCS wings
+      const acBusZ = -4.2;
       registerConduit(
-        [
-          new THREE.Vector3(px, 0.35, acBusZ),
-          new THREE.Vector3(px, 0.35, pcsRig.group.position.z - 0.85),
-          new THREE.Vector3(px, 0.95, pcsRig.group.position.z - 0.8)
-        ],
-        0.095,
+        [new THREE.Vector3(-14.2, 0.35, acBusZ), new THREE.Vector3(14.2, 0.35, acBusZ)],
+        0.14,
         0x4f46e5,
-        [pcsRig.deviceCode],
-        true,
-        0.26
+        [transformer.deviceCode],
+        false
       );
-    });
+      registerConduit(
+        [new THREE.Vector3(trPos.x, 0.9, trPos.z + 1.15), new THREE.Vector3(trPos.x, 0.35, acBusZ + 0.08)],
+        0.11,
+        0x4f46e5,
+        [transformer.deviceCode],
+        true,
+        0.3
+      );
 
-    // 1500V DC Busbar Spine (Teal armored raceway)
-    const dcBusZ = 4.1;
-    registerConduit(
-      [
-        new THREE.Vector3(bmsStartX - 1.2, 0.3, dcBusZ),
-        new THREE.Vector3(Math.max(bmsStartX + bmsCount * bmsSpacing, pcsStartX + (pcsCount - 1) * pcsSpacing) + 0.6, 0.3, dcBusZ)
-      ],
-      0.12,
-      0x0d9488,
-      bmsRacks.map(b => b.deviceCode),
-      false
-    );
-    // PCS → DC Busbar
-    pcsRigs.forEach(pcsRig => {
-      const px = pcsRig.group.position.x;
+      // 35kV Overhead feeders PCC → Transformer
+      [-0.72, 0, 0.72].forEach(offset => {
+        registerConduit(
+          [
+            new THREE.Vector3(pccPos.x + 0.4, 3.65, pccPos.z + offset * 0.8),
+            new THREE.Vector3((pccPos.x + trPos.x) / 2, 3.1, pccPos.z + offset * 0.5),
+            new THREE.Vector3(trPos.x + offset, 3.42, trPos.z + 0.25)
+          ],
+          0.048,
+          0x7c3aed,
+          [transformer.deviceCode],
+          offset === 0,
+          0.28
+        );
+      });
+
+      // EMS Fiber Optic Control Trench
       registerConduit(
         [
-          new THREE.Vector3(px, 0.95, pcsRig.group.position.z + 0.8),
-          new THREE.Vector3(px, 0.3, pcsRig.group.position.z + 1.2),
-          new THREE.Vector3(px, 0.3, dcBusZ)
+          new THREE.Vector3(emsPos.x, 0.14, emsPos.z + 0.85),
+          new THREE.Vector3(emsPos.x, 0.14, acBusZ - 0.75),
+          new THREE.Vector3(trPos.x + 1.5, 0.14, acBusZ - 0.75),
+          new THREE.Vector3(trPos.x + 1.1, 0.14, trPos.z + 1.1)
         ],
-        0.09,
-        0x0d9488,
-        [pcsRig.deviceCode],
+        0.042,
+        0x06b6d4,
+        [ems.deviceCode],
         true,
-        0.25
+        0.34
       );
-    });
-    // DC Busbar → BMS Racks
-    bmsRigs.forEach(bmsRig => {
-      const bx = bmsRig.group.position.x;
-      registerConduit(
-        [
-          new THREE.Vector3(bx, 0.3, dcBusZ),
-          new THREE.Vector3(bx, 0.3, bmsRig.group.position.z - 0.9),
-          new THREE.Vector3(bx, 0.85, bmsRig.group.position.z - 0.65)
-        ],
-        0.075,
-        0x0d9488,
-        [bmsRig.deviceCode],
-        true,
-        0.22
-      );
+
+      // Build each Sub-array Wing (Left: ARR-01, Right: ARR-02) with 2×2 grid of 4 ESS Containers
+      subArrayGroups.slice(0, 2).forEach((arr, arrIdx) => {
+        const wingCenterX = arrIdx === 0 ? -10.2 : 10.2;
+        const wingCenterZ = 5.4;
+        const wingAccent = arrIdx === 0 ? 0x0d9488 : 0x2563eb;
+        addZoneOutline(wingCenterX, wingCenterZ, 16.0, 14.0, wingAccent, 0.065);
+
+        const essCodesInWing: string[] = [];
+        const essW = 5.6;
+        const essD = 3.4;
+        const colOffsets = [-3.85, 3.85];
+        const rowZs = [1.8, 8.8];
+
+        // Sub-array main AC collector spine along the center aisle of the wing
+        const acSpineX = wingCenterX;
+        registerConduit(
+          [
+            new THREE.Vector3(acSpineX, 0.35, acBusZ),
+            new THREE.Vector3(acSpineX, 0.35, rowZs[1] - essD / 2 - 1.15)
+          ],
+          0.115,
+          0x4f46e5,
+          [transformer.deviceCode, ...arr.essList.flatMap(e => (pcsByEss.get(e.essCode) || []).map(p => p.deviceCode))],
+          true,
+          0.25
+        );
+
+        // Coolant branch pipe from central HVAC to this sub-array wing
+        const branchSideX = arrIdx === 0 ? wingCenterX + 7.2 : wingCenterX - 7.2;
+        registerConduit(
+          [
+            new THREE.Vector3(hvacPos.x + (arrIdx === 0 ? -1.35 : 1.35), 0.72, hvacPos.z),
+            new THREE.Vector3(branchSideX, 0.35, hvacPos.z),
+            new THREE.Vector3(wingCenterX, 0.25, wingCenterZ)
+          ],
+          0.075,
+          0x0284c7,
+          [hvac.deviceCode],
+          true,
+          0.2
+        );
+
+        arr.essList.slice(0, 4).forEach((ess, essIdx) => {
+          const col = essIdx % 2;
+          const row = Math.floor(essIdx / 2);
+          const ex = wingCenterX + colOffsets[col];
+          const ez = rowZs[row];
+          const essCenter = new THREE.Vector3(ex, 0, ez);
+
+          const shell = buildEssContainerShell(essCenter, essW, essD, textures, ess.essCode);
+          scene.add(shell.group);
+
+          // Place 2:1 PCS Inverter Bank directly along the north/rear edge of this ESS (4 PCS per ESS)
+          const essPcsUnits = pcsByEss.get(ess.essCode) || [];
+          const pcsRowZ = ez - essD / 2 - 1.15;
+          const pCount = essPcsUnits.length;
+          if (pCount > 0) {
+            const pSpan = essW - 1.45;
+            const pSpacing = pCount > 1 ? pSpan / (pCount - 1) : 0;
+            const pStartX = ex - ((pCount - 1) * pSpacing) / 2;
+
+            // AC lateral branch connecting wing spine → this ESS's PCS bank
+            registerConduit(
+              [
+                new THREE.Vector3(acSpineX, 0.35, pcsRowZ),
+                new THREE.Vector3(ex, 0.35, pcsRowZ)
+              ],
+              0.072,
+              0x4f46e5,
+              essPcsUnits.map(p => p.deviceCode),
+              false
+            );
+
+            essPcsUnits.forEach((pcs, pIdx) => {
+              const px = pStartX + pIdx * pSpacing;
+              const rig = buildPcsRig(pcs, textures, new THREE.Vector3(px, 0, pcsRowZ));
+              rig.group.scale.set(0.42, 0.56, 0.44);
+              rig.focusTarget.set(px, 0.9, pcsRowZ);
+              rig.focusOffset.set(0.6, 2.2, 4.4);
+              rig.labelAnchor.set(px, 2.15, pcsRowZ);
+              rigs.push(rig);
+              rigMap.set(rig.deviceCode, rig);
+              scene.add(rig.group);
+
+              // Short DC jumper from ESS rear wall → paired PCS cabinet
+              registerConduit(
+                [
+                  new THREE.Vector3(px, 0.42, ez - essD / 2),
+                  new THREE.Vector3(px, 0.42, pcsRowZ + 0.42)
+                ],
+                0.044,
+                0x0d9488,
+                [pcs.deviceCode, ...(pcs.pairedClusterCode ? [pcs.pairedClusterCode] : [])],
+                false
+              );
+            });
+          }
+
+          // Place BMS cluster racks side-by-side inside this cutaway ESS container
+          const cCount = ess.clusters.length;
+          const cSpacing = cCount > 1 ? Math.min(2.46, (essW - 1.2) / (cCount - 1)) : 0;
+          const cStartX = ex - ((cCount - 1) * cSpacing) / 2;
+
+          ess.clusters.forEach((rack, cIdx) => {
+            const pos = new THREE.Vector3(cStartX + cIdx * cSpacing, 0.16, ez - 0.12);
+            const rig = buildBmsRackRig(rack, textures, pos);
+            rigs.push(rig);
+            rigMap.set(rig.deviceCode, rig);
+            scene.add(rig.group);
+          });
+
+          const essGroupObj: EssSceneGroup = {
+            essCode: ess.essCode,
+            essName: ess.essName,
+            subArrayCode: arr.subArrayCode,
+            subArrayName: arr.subArrayName,
+            clusters: ess.clusters,
+            pcsUnits: essPcsUnits,
+            crownMat: shell.crownMat,
+            focusTarget: new THREE.Vector3(ex, 1.35, ez - 0.45),
+            focusOffset: new THREE.Vector3(col === 0 ? -1.4 : 1.4, 4.0, 9.2),
+            labelAnchor: shell.labelAnchor.clone()
+          };
+          essSceneGroups.push(essGroupObj);
+          essMap.set(ess.essCode, essGroupObj);
+          essCodesInWing.push(ess.essCode);
+        });
+
+        const arrGroupObj: SubArraySceneGroup = {
+          subArrayCode: arr.subArrayCode,
+          subArrayName: arr.subArrayName,
+          essCodes: essCodesInWing,
+          focusTarget: new THREE.Vector3(wingCenterX, 1.2, wingCenterZ),
+          focusOffset: new THREE.Vector3(arrIdx === 0 ? -3.0 : 3.0, 11.5, 16.5),
+          labelAnchor: new THREE.Vector3(wingCenterX, 5.2, -1.0)
+        };
+        subArraySceneGroups.push(arrGroupObj);
+        subArrayMap.set(arr.subArrayCode, arrGroupObj);
+      });
+    } else {
+      // Fallback single-ESS layout for legacy callers passing ungrouped clusters
+      addZoneOutline(0, -5.6, 24.0, 5.4, 0x6366f1);
+      addZoneOutline(0, 0.9, 17.5, 4.8, 0x3b82f6);
+      addZoneOutline(0, 6.8, 21.0, 5.2, 0x0d9488);
+
+      const pccGantry = buildPccGantry(textures);
+      pccGantry.position.set(-8.2, 0, -5.6);
+      scene.add(pccGantry);
+
+      const trRig = buildTransformerRig(transformer, textures, new THREE.Vector3(-0.2, 0, -5.6));
+      rigs.push(trRig);
+      rigMap.set(trRig.deviceCode, trRig);
+      scene.add(trRig.group);
+
+      const emsRig = buildEmsRig(ems, textures, new THREE.Vector3(8.2, 0, -5.6));
+      rigs.push(emsRig);
+      rigMap.set(emsRig.deviceCode, emsRig);
+      scene.add(emsRig.group);
+
+      const pcsCount = pcsList.length;
+      const pcsSpacing = pcsCount > 2 ? Math.min(5.2, 16 / pcsCount) : 6.4;
+      const pcsStartX = -((pcsCount - 1) * pcsSpacing) / 2;
+      pcsList.forEach((pcs, idx) => {
+        const rig = buildPcsRig(pcs, textures, new THREE.Vector3(pcsStartX + idx * pcsSpacing, 0, 0.8));
+        rigs.push(rig);
+        rigMap.set(rig.deviceCode, rig);
+        scene.add(rig.group);
+      });
+
+      const bmsCount = bmsRacks.length;
+      const bmsSpacing = 2.75;
+      const cabinWidth = Math.max(12.2, bmsCount * bmsSpacing + 1.6);
+      const cabinCenterX = -2.2;
+      const cabinCenterZ = 6.9;
+      const shell = buildEssContainerShell(new THREE.Vector3(cabinCenterX, 0, cabinCenterZ), cabinWidth, 3.9, textures, 'ESS-BOX-01');
+      scene.add(shell.group);
+
+      const bmsStartX = cabinCenterX - ((bmsCount - 1) * bmsSpacing) / 2;
+      bmsRacks.forEach((rack, idx) => {
+        const rig = buildBmsRackRig(rack, textures, new THREE.Vector3(bmsStartX + idx * bmsSpacing, 0.16, cabinCenterZ - 0.15));
+        rigs.push(rig);
+        rigMap.set(rig.deviceCode, rig);
+        scene.add(rig.group);
+      });
+
+      const hvacRig = buildHvacRig(hvac, textures, new THREE.Vector3(cabinCenterX + cabinWidth / 2 + 2.9, 0, cabinCenterZ));
+      rigs.push(hvacRig);
+      rigMap.set(hvacRig.deviceCode, hvacRig);
+      scene.add(hvacRig.group);
+
+      const essGroupObj: EssSceneGroup = {
+        essCode: bmsRacks[0]?.essCode || 'ESS-BOX-01',
+        essName: bmsRacks[0]?.essName || '1# 储能预制舱',
+        subArrayCode: 'ARR-01',
+        subArrayName: '1# 子阵',
+        clusters: bmsRacks,
+        pcsUnits: pcsList,
+        crownMat: shell.crownMat,
+        focusTarget: new THREE.Vector3(cabinCenterX, 1.4, cabinCenterZ),
+        focusOffset: new THREE.Vector3(4.5, 6.2, 11.2),
+        labelAnchor: shell.labelAnchor.clone()
+      };
+      essSceneGroups.push(essGroupObj);
+      essMap.set(essGroupObj.essCode, essGroupObj);
+    }
+
+    // Register clickable hitboxes (equipment + individual 3D PACK drawers) & fault point lights
+    rigs.forEach(rig => {
+      clickableBoxes.push(rig.hitBox);
+      if (rig.packRigs) {
+        rig.packRigs.forEach(pr => clickableBoxes.push(pr.hitBox));
+      }
+      if (rig.device.periodStatus === 'FAULT') {
+        const pt = new THREE.PointLight(0xef4444, 0, 11, 1.8);
+        pt.position.set(0, 3.6, 0.6);
+        rig.group.add(pt);
+        rig.faultPointLight = pt;
+      }
     });
 
-    // Coolant Insulated Pipes: HVAC Chiller → Battery Cabin Deck
-    [-0.25, 0.25].forEach(zOff => {
-      registerConduit(
-        [
-          new THREE.Vector3(hvacPos.x - 1.4, 0.72, hvacPos.z + zOff),
-          new THREE.Vector3(cabinCenterX + cabinWidth / 2 + 0.8, 0.45, hvacPos.z + zOff),
-          new THREE.Vector3(cabinCenterX + cabinWidth / 2 - 0.2, 0.35, cabinCenterZ + zOff)
-        ],
-        0.07,
-        0x0284c7,
-        [hvac.deviceCode],
-        true,
-        0.2
-      );
-    });
-
-    // EMS Fiber Optic Control Conduit (Subtle floor trench)
-    registerConduit(
-      [
-        new THREE.Vector3(emsPos.x, 0.14, emsPos.z + 0.85),
-        new THREE.Vector3(emsPos.x, 0.14, acBusZ - 0.8),
-        new THREE.Vector3(trPos.x + 1.5, 0.14, acBusZ - 0.8),
-        new THREE.Vector3(trPos.x + 1.1, 0.14, trPos.z + 1.1)
-      ],
-      0.04,
-      0x06b6d4,
-      [ems.deviceCode],
-      true,
-      0.34
-    );
-
-    // Populate React label anchor entries once per scene layout
+    // Populate React projected label entries once per layout build
     setLabelEntries(
       rigs.map(rig => {
         const packs = rig.device.packs || [];
@@ -651,19 +833,105 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
       })
     );
 
-    // Compute camera presets based on actual scene layout
+    const buildEssLabelMeta = (devByCode?: Map<string, PeriodDeviceStatus>): EssLabelEntry[] =>
+      essSceneGroups.map(eg => {
+        let totalPacks = 0;
+        let faultPacks = 0;
+        let warnPacks = 0;
+        let worstStatus: PeriodDeviceStatus['periodStatus'] = 'NORMAL';
+        eg.clusters.forEach(c => {
+          const latest = devByCode?.get(c.deviceCode) || c;
+          if (STATUS_RANK[latest.periodStatus] > STATUS_RANK[worstStatus]) {
+            worstStatus = latest.periodStatus;
+          }
+          const packs = latest.packs || [];
+          totalPacks += packs.length || 8;
+          packs.forEach(p => {
+            if (p.status === 'FAULT') faultPacks++;
+            else if (p.status === 'WARNING') warnPacks++;
+          });
+        });
+        eg.pcsUnits.forEach(p => {
+          const latest = devByCode?.get(p.deviceCode) || p;
+          if (STATUS_RANK[latest.periodStatus] > STATUS_RANK[worstStatus]) {
+            worstStatus = latest.periodStatus;
+          }
+        });
+        return {
+          essCode: eg.essCode,
+          essName: eg.essName,
+          subArrayCode: eg.subArrayCode,
+          clusterCount: eg.clusters.length,
+          pcsCount: eg.pcsUnits.length,
+          totalPacks,
+          faultPacks,
+          warnPacks,
+          worstStatus,
+          anchor: eg.labelAnchor.clone()
+        };
+      });
+
+    const buildSubArrayLabelMeta = (essMeta: EssLabelEntry[]): SubArrayLabelEntry[] =>
+      subArraySceneGroups.map(sg => {
+        const members = essMeta.filter(e => sg.essCodes.includes(e.essCode));
+        let worstStatus: PeriodDeviceStatus['periodStatus'] = 'NORMAL';
+        let clusterCount = 0;
+        let pcsCount = 0;
+        let totalPacks = 0;
+        let faultPacks = 0;
+        let warnPacks = 0;
+        members.forEach(m => {
+          if (STATUS_RANK[m.worstStatus] > STATUS_RANK[worstStatus]) {
+            worstStatus = m.worstStatus;
+          }
+          clusterCount += m.clusterCount;
+          pcsCount += m.pcsCount;
+          totalPacks += m.totalPacks;
+          faultPacks += m.faultPacks;
+          warnPacks += m.warnPacks;
+        });
+        return {
+          subArrayCode: sg.subArrayCode,
+          subArrayName: sg.subArrayName,
+          essCount: members.length,
+          clusterCount,
+          pcsCount,
+          totalPacks,
+          faultPacks,
+          warnPacks,
+          worstStatus,
+          anchor: sg.labelAnchor.clone()
+        };
+      });
+
+    const initialEssMeta = buildEssLabelMeta();
+    setEssLabelEntries(initialEssMeta);
+    setSubArrayLabelEntries(buildSubArrayLabelMeta(initialEssMeta));
+
     const getPresetCoords = (preset: CameraPreset): { pos: THREE.Vector3; look: THREE.Vector3 } => {
       if (preset === 'top') {
-        return { pos: new THREE.Vector3(0, 31, 3.2), look: new THREE.Vector3(0, 0, 1.2) };
-      }
-      if (preset === 'pcs') {
-        return { pos: new THREE.Vector3(0, 7.6, 12.2), look: new THREE.Vector3(0, 1.2, 0.8) };
-      }
-      if (preset === 'battery') {
         return {
-          pos: new THREE.Vector3(cabinCenterX + 4.5, 7.8, cabinCenterZ + 11.2),
-          look: new THREE.Vector3(cabinCenterX + 1.2, 1.2, cabinCenterZ)
+          pos: new THREE.Vector3(0, hasMultiSubArrays ? 43 : 31, hasMultiSubArrays ? 3.5 : 3.2),
+          look: new THREE.Vector3(0, 0, hasMultiSubArrays ? 1.8 : 1.2)
         };
+      }
+      if (preset === 'arr1') {
+        const sg = subArrayMap.get('ARR-01');
+        if (sg) {
+          return {
+            pos: sg.focusTarget.clone().add(sg.focusOffset),
+            look: sg.focusTarget.clone()
+          };
+        }
+      }
+      if (preset === 'arr2') {
+        const sg = subArrayMap.get('ARR-02');
+        if (sg) {
+          return {
+            pos: sg.focusTarget.clone().add(sg.focusOffset),
+            look: sg.focusTarget.clone()
+          };
+        }
       }
       if (preset === 'fault') {
         const faultRig = rigs.find(r => r.device.periodStatus === 'FAULT');
@@ -681,7 +949,10 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
           };
         }
       }
-      return { pos: new THREE.Vector3(16.5, 15, 22), look: new THREE.Vector3(0, 1.0, 1.2) };
+      return {
+        pos: new THREE.Vector3(hasMultiSubArrays ? 20 : 16.5, hasMultiSubArrays ? 19.5 : 15, hasMultiSubArrays ? 29.5 : 22),
+        look: new THREE.Vector3(0, 1.0, hasMultiSubArrays ? 1.8 : 1.2)
+      };
     };
 
     const startCameraTransition = (pos: THREE.Vector3, look: THREE.Vector3) => {
@@ -712,35 +983,19 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
       hemiLight.groundColor.setHex(isDark ? 0x1e293b : 0x94a3b8);
       hemiLight.intensity = isDark ? 0.78 : 1.05;
       keyLight.intensity = isDark ? 1.28 : 1.65;
-      rimLight.intensity = isDark ? 1.0 : 0.75;
+      rimLight.intensity = isDark ? 1.0 : 0.72;
 
-      // Sync latest status on rigs
       const devByCode = new Map<string, PeriodDeviceStatus>(
         allDevicesRef.current.map(d => [d.deviceCode, d])
       );
       const faultCodes = new Set<string>();
       const warnCodes = new Set<string>();
 
-      const bmsStatusRank: Record<PeriodDeviceStatus['periodStatus'], number> = {
-        NORMAL: 0,
-        MAINTENANCE: 1,
-        ECO_STANDBY: 2,
-        WARNING: 3,
-        FAULT: 4
-      };
-      let essWorstStatus: PeriodDeviceStatus['periodStatus'] = 'NORMAL';
-
       for (const rig of rigs) {
         const latest = devByCode.get(rig.deviceCode) || rig.device;
         rig.device = latest;
         if (latest.periodStatus === 'FAULT') faultCodes.add(rig.deviceCode);
         if (latest.periodStatus === 'WARNING') warnCodes.add(rig.deviceCode);
-        if (
-          latest.deviceType === 'BMS_CLUSTER' &&
-          bmsStatusRank[latest.periodStatus] > bmsStatusRank[essWorstStatus]
-        ) {
-          essWorstStatus = latest.periodStatus;
-        }
 
         const isSel = inspectedCodeRef.current === rig.deviceCode;
         const dimmed = isDeviceDimmed(latest);
@@ -754,25 +1009,38 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
         );
       }
 
-      // Roll up worst battery cluster status onto ESS-BOX-01 container crown bar
-      const essPalette = STATUS_PALETTE[essWorstStatus] || STATUS_PALETTE.NORMAL;
-      essShell.crownMat.color.setHex(essPalette.hex);
-      essShell.crownMat.emissive.setHex(essPalette.emissive);
-      essShell.crownMat.emissiveIntensity =
-        essWorstStatus === 'FAULT' ? 1.85 : essWorstStatus === 'WARNING' ? 1.1 : 0.6;
+      // Roll up worst status onto each ESS container crown bar
+      essSceneGroups.forEach(eg => {
+        let worst: PeriodDeviceStatus['periodStatus'] = 'NORMAL';
+        for (const c of eg.clusters) {
+          const latest = devByCode.get(c.deviceCode) || c;
+          if (STATUS_RANK[latest.periodStatus] > STATUS_RANK[worst]) {
+            worst = latest.periodStatus;
+          }
+        }
+        const pal = STATUS_PALETTE[worst] || STATUS_PALETTE.NORMAL;
+        eg.crownMat.color.setHex(pal.hex);
+        eg.crownMat.emissive.setHex(pal.emissive);
+        eg.crownMat.emissiveIntensity =
+          worst === 'FAULT' ? 1.85 : worst === 'WARNING' ? 1.1 : 0.6;
+      });
 
-      // Dye conduits linked to faulted or warning devices so propagation reads immediately
+      const essMeta = buildEssLabelMeta(devByCode);
+      setEssLabelEntries(essMeta);
+      setSubArrayLabelEntries(buildSubArrayLabelMeta(essMeta));
+
+      // Dye conduits linked to faulted or warning devices
       conduits.forEach(c => {
         const hasFault = c.linkedDeviceCodes.some(code => faultCodes.has(code));
         const hasWarn = c.linkedDeviceCodes.some(code => warnCodes.has(code));
         if (hasFault) {
           c.material.color.setHex(0xef4444);
           c.material.emissive.setHex(0xdc2626);
-          c.material.emissiveIntensity = 0.75;
+          c.material.emissiveIntensity = 0.72;
         } else if (hasWarn) {
           c.material.color.setHex(0xf59e0b);
           c.material.emissive.setHex(0xd97706);
-          c.material.emissiveIntensity = 0.45;
+          c.material.emissiveIntensity = 0.44;
         } else {
           c.material.color.setHex(c.baseColor);
           c.material.emissive.setHex(c.baseColor);
@@ -792,6 +1060,8 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
       const visible = showLabelsRef.current;
       const cw = container.clientWidth;
       const ch = container.clientHeight;
+      const selCode = inspectedCodeRef.current;
+
       rigs.forEach(rig => {
         const el = labelRefs.current[rig.deviceCode];
         if (!el) return;
@@ -800,6 +1070,25 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
           el.style.pointerEvents = 'none';
           return;
         }
+
+        // In 2-subarray mode, only reveal individual BMS cluster & PCS labels when zoomed in, selected, or fault/warning
+        if (
+          hasMultiSubArrays &&
+          (rig.device.deviceType === 'BMS_CLUSTER' || rig.device.deviceType === 'PCS_INVERTER')
+        ) {
+          const distToCam = camera.position.distanceTo(rig.labelAnchor);
+          const isImportant =
+            selCode === rig.deviceCode ||
+            rig.device.periodStatus === 'FAULT' ||
+            rig.device.periodStatus === 'WARNING';
+          const threshold = rig.device.deviceType === 'PCS_INVERTER' ? 16 : 19;
+          if (!isImportant && distToCam > threshold) {
+            el.style.opacity = '0';
+            el.style.pointerEvents = 'none';
+            return;
+          }
+        }
+
         _projVec.copy(rig.labelAnchor).project(camera);
         if (_projVec.z > 1 || _projVec.z < -1) {
           el.style.opacity = '0';
@@ -814,32 +1103,55 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
         el.style.pointerEvents = inView ? 'auto' : 'none';
       });
 
-      // Project ESS-BOX-01 parent container label
-      const essEl = essLabelRef.current;
-      if (essEl) {
+      // Project ESS container labels
+      essSceneGroups.forEach(eg => {
+        const el = essLabelRefs.current[eg.essCode];
+        if (!el) return;
         if (!visible) {
-          essEl.style.opacity = '0';
-          essEl.style.pointerEvents = 'none';
-        } else {
-          _projVec.copy(essShell.labelAnchor).project(camera);
-          if (_projVec.z > 1 || _projVec.z < -1) {
-            essEl.style.opacity = '0';
-            essEl.style.pointerEvents = 'none';
-          } else {
-            const ex = (_projVec.x * 0.5 + 0.5) * cw;
-            const ey = (-_projVec.y * 0.5 + 0.5) * ch;
-            const inView = ex >= 40 && ex <= cw - 40 && ey >= 24 && ey <= ch - 24;
-            essEl.style.transform = `translate3d(${ex.toFixed(1)}px, ${ey.toFixed(1)}px, 0) translate(-50%, -100%)`;
-            essEl.style.opacity = inView ? '1' : '0';
-            essEl.style.pointerEvents = inView ? 'auto' : 'none';
-          }
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+          return;
         }
-      }
+        _projVec.copy(eg.labelAnchor).project(camera);
+        if (_projVec.z > 1 || _projVec.z < -1) {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+          return;
+        }
+        const ex = (_projVec.x * 0.5 + 0.5) * cw;
+        const ey = (-_projVec.y * 0.5 + 0.5) * ch;
+        const inView = ex >= 36 && ex <= cw - 36 && ey >= 24 && ey <= ch - 24;
+        el.style.transform = `translate3d(${ex.toFixed(1)}px, ${ey.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        el.style.opacity = inView ? '1' : '0';
+        el.style.pointerEvents = inView ? 'auto' : 'none';
+      });
+
+      // Project Sub-array header labels
+      subArraySceneGroups.forEach(sg => {
+        const el = arrLabelRefs.current[sg.subArrayCode];
+        if (!el) return;
+        if (!visible) {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+          return;
+        }
+        _projVec.copy(sg.labelAnchor).project(camera);
+        if (_projVec.z > 1 || _projVec.z < -1) {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+          return;
+        }
+        const ax = (_projVec.x * 0.5 + 0.5) * cw;
+        const ay = (-_projVec.y * 0.5 + 0.5) * ch;
+        const inView = ax >= 48 && ax <= cw - 48 && ay >= 24 && ay <= ch - 24;
+        el.style.transform = `translate3d(${ax.toFixed(1)}px, ${ay.toFixed(1)}px, 0) translate(-50%, -100%)`;
+        el.style.opacity = inView ? '1' : '0';
+        el.style.pointerEvents = inView ? 'auto' : 'none';
+      });
     };
 
     applyStatusAndTheme();
 
-    // Expose imperative controls
     apiRef.current = {
       applyStatusAndTheme,
       flyToPreset: (preset: CameraPreset) => {
@@ -855,6 +1167,24 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
           );
         }
       },
+      flyToEss: (essCode: string) => {
+        const eg = essMap.get(essCode);
+        if (eg) {
+          startCameraTransition(
+            eg.focusTarget.clone().add(eg.focusOffset),
+            eg.focusTarget.clone()
+          );
+        }
+      },
+      flyToSubArray: (subArrayCode: string) => {
+        const sg = subArrayMap.get(subArrayCode);
+        if (sg) {
+          startCameraTransition(
+            sg.focusTarget.clone().add(sg.focusOffset),
+            sg.focusTarget.clone()
+          );
+        }
+      },
       setFlowVisible: (visible: boolean) => {
         pulses.forEach(p => {
           p.mesh.visible = visible;
@@ -865,7 +1195,7 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
       }
     };
 
-    // Raycasting (dedicated layer 1 proxy hitboxes)
+    // Raycasting on layer 1 hitboxes
     const raycaster = new THREE.Raycaster();
     raycaster.layers.set(1);
     const pointer = new THREE.Vector2();
@@ -905,7 +1235,7 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
 
     const onPointerUp = (ev: PointerEvent) => {
       const dist = Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y);
-      if (dist > 6) return; // Ignore drags
+      if (dist > 6) return;
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(clickableBoxes, false);
@@ -925,7 +1255,6 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
-    // ResizeObserver for seamless layout resizing
     const resizeObserver = new ResizeObserver(entries => {
       const entry = entries[0];
       if (!entry) return;
@@ -937,12 +1266,10 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
     });
     resizeObserver.observe(container);
 
-    // Pre-warm shaders on hardware GPUs
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
 
-    // Animation loop with software WebGL fence-sync pacing
     let frameId = 0;
     let disposed = false;
     const clock = new THREE.Clock();
@@ -972,7 +1299,6 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
       const dt = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.getElapsedTime();
 
-      // Smooth damped camera transitions
       if (transitionActive) {
         const lambda = 6.5;
         camera.position.x = THREE.MathUtils.damp(camera.position.x, _targetPos.x, lambda, dt);
@@ -992,13 +1318,11 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
 
       controls.update();
 
-      // Animate equipment fans, fault halos & beacon pulsing
       rigs.forEach(rig => {
         const isFault = rig.device.periodStatus === 'FAULT';
         const isWarning = rig.device.periodStatus === 'WARNING';
         const dimmed = isDeviceDimmed(rig.device);
 
-        // Rotate cooling fans on healthy/warning units; slow/stop on fault
         const fanSpeed = isFault ? 0.35 : isWarning ? 2.4 : 4.2;
         rig.fanBlades.forEach(fan => {
           fan.rotation.y += dt * fanSpeed;
@@ -1009,15 +1333,12 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
           const scale = 0.85 + wave * 0.62;
           rig.faultHalo.scale.set(scale, scale, 1);
           rig.faultHaloMat.opacity = Math.max(0.12, (1 - wave) * 0.95);
-
-          const beamPulse = 0.14 + Math.sin(elapsed * 4.2) * 0.07;
-          rig.faultBeamMat.opacity = beamPulse;
+          rig.faultBeamMat.opacity = 0.14 + Math.sin(elapsed * 4.2) * 0.07;
           rig.beaconMaterial.emissiveIntensity = 1.8 + Math.sin(elapsed * 5.2) * 0.9;
         } else if (isWarning && !dimmed) {
           rig.beaconMaterial.emissiveIntensity = 0.85 + Math.sin(elapsed * 2.8) * 0.35;
         }
 
-        // Smoothly slide 3D PACK drawers toward their target Z positions & pulse faulted PACK LEDs
         if (rig.packRigs && rig.packRigs.length > 0) {
           for (let i = 0; i < rig.packRigs.length; i++) {
             const pr = rig.packRigs[i];
@@ -1038,7 +1359,6 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
         }
       });
 
-      // Animate power flow beads along AC/DC/Coolant conduits
       if (showEnergyFlowRef.current) {
         pulses.forEach(p => {
           p.mesh.visible = true;
@@ -1089,36 +1409,44 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
       renderer.dispose();
       apiRef.current = null;
     };
-    // Rebuild 3D geometry only when station layout/device set changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sceneKey]);
 
-  // Sync status dyeing, filter dimming, selection ring, PACK explode/selection & theme without tearing down canvas
   useEffect(() => {
     apiRef.current?.applyStatusAndTheme();
-    apiRef.current?.updateLabelsVisibility(showLabels);
+    apiRef.current?.updateLabelsVisibility();
   }, [allDevices, statusFilter, inspectedCode, selectedPackCode, explodePacks, theme, showLabels]);
 
   useEffect(() => {
     apiRef.current?.setFlowVisible(showEnergyFlow);
   }, [showEnergyFlow]);
 
-  // Fly camera when a device is selected externally or clicked
   useEffect(() => {
     if (inspectedCode) {
       apiRef.current?.flyToDevice(inspectedCode);
     }
   }, [inspectedCode]);
 
-  const handlePreset = useCallback((preset: CameraPreset) => {
-    setActivePreset(preset);
-    apiRef.current?.flyToPreset(preset);
-    if (preset === 'fault' && faultDevices.length > 0) {
-      onSelectRef.current(faultDevices[0].deviceCode);
+  useEffect(() => {
+    if (!focusRequest) return;
+    if (focusRequest.type === 'ess') {
+      apiRef.current?.flyToEss(focusRequest.code);
+    } else if (focusRequest.type === 'subarray') {
+      apiRef.current?.flyToSubArray(focusRequest.code);
     }
-  }, [faultDevices]);
+  }, [focusRequest]);
 
-  // Keyboard shortcut 'H' to toggle bottom control dock
+  const handlePreset = useCallback(
+    (preset: CameraPreset) => {
+      setActivePreset(preset);
+      apiRef.current?.flyToPreset(preset);
+      if (preset === 'fault' && faultDevices.length > 0) {
+        onSelectRef.current(faultDevices[0].deviceCode);
+      }
+    },
+    [faultDevices]
+  );
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -1144,50 +1472,92 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`relative w-full h-[540px] rounded-xl border overflow-hidden select-none transition-colors ${
+      className={`relative w-full h-[560px] rounded-xl border overflow-hidden select-none transition-colors ${
         isDark ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-[#eef2f7]'
       }`}
     >
       {/* Dedicated WebGL Canvas Container */}
       <div ref={canvasMountRef} className="w-full h-full" />
 
-      {/* Semantic Projected 3D Equipment Labels Layer */}
+      {/* Semantic Projected 3D Labels Layer (Static Typography, No Pulsating Dots) */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden z-10">
-        {/* Projected ESS-BOX-01 Container Header Label */}
-        <button
-          ref={essLabelRef}
-          type="button"
-          onClick={() => handlePreset('battery')}
-          className={`absolute top-0 left-0 px-2.5 py-1 rounded-md border text-[11px] leading-tight whitespace-nowrap transition-opacity shadow-sm cursor-pointer flex items-center gap-1.5 ${
-            essSummary.worstStatus === 'FAULT'
-              ? 'bg-red-700 text-white border-red-400 font-bold'
-              : isDark
-              ? 'bg-teal-950/92 text-teal-100 border-teal-600 hover:border-teal-400 font-semibold'
-              : 'bg-teal-50/96 text-teal-900 border-teal-300 hover:border-teal-500 font-semibold'
-          }`}
-          style={{
-            opacity: 0,
-            transform: 'translate3d(-9999px,-9999px,0)'
-          }}
-          title="点击拉近查看 ESS-BOX-01 储能舱内部电池簇与 PACK 模组"
-        >
-          <Layers className="w-3 h-3 shrink-0" />
-          <span className="font-mono font-bold">{essSummary.essCode}</span>
-          <span className="text-[10px] opacity-90">
-            1# 储能预制舱 · {essSummary.clusterCount}簇 / {essSummary.totalPacks} PACK
-          </span>
-          {essSummary.faultPacks > 0 && (
-            <span className="text-[10px] font-mono bg-white/20 px-1 rounded">
-              {essSummary.faultPacks}故障
+        {/* Sub-array Zone Header Labels */}
+        {subArrayLabelEntries.map(sa => (
+          <button
+            key={sa.subArrayCode}
+            ref={el => {
+              arrLabelRefs.current[sa.subArrayCode] = el;
+            }}
+            type="button"
+            onClick={() => {
+              setActivePreset(sa.subArrayCode === 'ARR-01' ? 'arr1' : 'arr2');
+              apiRef.current?.flyToSubArray(sa.subArrayCode);
+            }}
+            className={`absolute top-0 left-0 px-3 py-1 rounded-md border text-[11px] leading-tight whitespace-nowrap transition-opacity shadow-sm cursor-pointer flex items-center gap-1.5 ${
+              sa.worstStatus === 'FAULT'
+                ? 'bg-red-700 text-white border-red-400 font-bold'
+                : sa.worstStatus === 'WARNING'
+                ? 'bg-amber-600 text-white border-amber-400 font-bold'
+                : isDark
+                ? 'bg-slate-800 text-teal-200 border-teal-500 font-bold'
+                : 'bg-slate-900 text-white border-slate-700 font-bold'
+            }`}
+            style={{
+              opacity: 0,
+              transform: 'translate3d(-9999px,-9999px,0)'
+            }}
+            title={`点击聚焦至 ${sa.subArrayName} (${sa.essCount} 个 ESS)`}
+          >
+            <Layers className="w-3 h-3 shrink-0" />
+            <span className="font-mono">{sa.subArrayCode}</span>
+            <span>{sa.subArrayName}</span>
+            <span className="text-[10px] opacity-85 font-normal">
+              {sa.essCount}ESS · {sa.pcsCount}PCS / {sa.clusterCount}簇
             </span>
-          )}
-          {essSummary.faultPacks === 0 && essSummary.warnPacks > 0 && (
-            <span className="text-[10px] font-mono text-amber-700 bg-amber-100 px-1 rounded">
-              {essSummary.warnPacks}预警
-            </span>
-          )}
-        </button>
+            {sa.faultPacks > 0 && (
+              <span className="text-[10px] font-mono bg-white/20 px-1 rounded">
+                {sa.faultPacks}故障
+              </span>
+            )}
+          </button>
+        ))}
 
+        {/* Individual ESS Container Labels (8 ESS total across 2 Sub-arrays) */}
+        {essLabelEntries.map(ess => (
+          <button
+            key={ess.essCode}
+            ref={el => {
+              essLabelRefs.current[ess.essCode] = el;
+            }}
+            type="button"
+            onClick={() => apiRef.current?.flyToEss(ess.essCode)}
+            className={`absolute top-0 left-0 px-2 py-0.5 rounded border text-[10px] leading-tight whitespace-nowrap transition-opacity shadow-xs cursor-pointer flex items-center gap-1 ${
+              ess.worstStatus === 'FAULT'
+                ? 'bg-red-600 text-white border-red-300 font-bold'
+                : ess.worstStatus === 'WARNING'
+                ? 'bg-amber-500 text-white border-amber-300 font-bold'
+                : isDark
+                ? 'bg-teal-950 text-teal-200 border-teal-600 hover:border-teal-400 font-semibold'
+                : 'bg-teal-50 text-teal-900 border-teal-300 hover:border-teal-500 font-semibold'
+            }`}
+            style={{
+              opacity: 0,
+              transform: 'translate3d(-9999px,-9999px,0)'
+            }}
+            title={`点击拉近查看 ${ess.essCode} (${ess.essName}) 内部 ${ess.clusterCount} 簇 ${ess.totalPacks} 个 PACK`}
+          >
+            <span className="font-mono font-bold">{ess.essCode}</span>
+            <span className="opacity-85">
+              {ess.pcsCount > 0 ? `${ess.pcsCount}PCS · ` : ''}
+              {ess.clusterCount}簇/{ess.totalPacks}P
+            </span>
+            {ess.faultPacks > 0 && (
+              <span className="font-mono bg-white/20 px-1 rounded">{ess.faultPacks}故障</span>
+            )}
+          </button>
+        ))}
+
+        {/* Equipment & Zoom-Revealed Cluster Labels */}
         {labelEntries.map(entry => {
           const isFault = entry.status === 'FAULT';
           const isWarn = entry.status === 'WARNING';
@@ -1211,14 +1581,14 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
                   : isSel
                   ? 'bg-blue-600 text-white border-blue-400 font-bold'
                   : isDark
-                  ? 'bg-slate-800/92 text-slate-100 border-slate-600 hover:border-blue-400'
-                  : 'bg-white/94 text-slate-800 border-slate-300 hover:border-blue-500'
+                  ? 'bg-slate-800 text-slate-100 border-slate-600 hover:border-blue-400'
+                  : 'bg-white text-slate-800 border-slate-300 hover:border-blue-500'
               } ${isHov ? 'ring-2 ring-blue-500/60' : ''}`}
               style={{
                 opacity: 0,
                 transform: 'translate3d(-9999px,-9999px,0)'
               }}
-              title={`${entry.deviceName} · 点击下钻设备详情与告警`}
+              title={`${entry.deviceName} · 点击查看可用度曲线与数据`}
             >
               <div className="flex items-center gap-1.5">
                 <span
@@ -1257,15 +1627,17 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
         })}
       </div>
 
-      {/* Minimal Top-Left Station Badge (Static Typography, No Pulsating Dots) */}
+      {/* Minimal Top-Left Station Badge (Solid surface, No backdrop-blur, No pulsating dots) */}
       <div
-        className={`absolute top-3 left-3 z-20 px-3 py-1.5 rounded-lg border text-xs flex items-center gap-2.5 ${
+        className={`absolute top-3 left-3 z-20 px-3 py-1.5 rounded-lg border text-xs flex items-center gap-2.5 flex-wrap max-w-[calc(100%-24px)] ${
           isDark
-            ? 'bg-slate-900/88 border-slate-700 text-slate-100'
-            : 'bg-white/92 border-slate-200 text-slate-800 shadow-xs'
+            ? 'bg-slate-900 border-slate-700 text-slate-100'
+            : 'bg-white border-slate-200 text-slate-800 shadow-xs'
         }`}
       >
-        <span className="font-bold tracking-tight">{site.name} · 数字孪生拓扑</span>
+        <span className="font-bold tracking-tight">
+          {site.name} · {subArrayGroups.length}子阵 / {totalEssCount}ESS
+        </span>
         <span className={isDark ? 'text-slate-600' : 'text-slate-300'} aria-hidden="true">
           |
         </span>
@@ -1276,11 +1648,11 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
             className="inline-flex items-center gap-1 font-semibold text-red-600 hover:underline cursor-pointer"
           >
             <AlertTriangle className="w-3.5 h-3.5" />
-            <span>{faultDevices.length} 台故障高亮</span>
+            <span>{faultDevices.length} 处故障高亮</span>
           </button>
         ) : warningDevices.length > 0 ? (
           <span className="text-amber-600 font-semibold">
-            {warningDevices.length} 台设备预警
+            {warningDevices.length} 处设备预警
           </span>
         ) : (
           <span className={isDark ? 'text-emerald-400' : 'text-emerald-700'}>
@@ -1306,8 +1678,8 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
           onClick={() => setDockOpen(prev => !prev)}
           className={`px-2.5 py-0.5 rounded-t-md border border-b-0 text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors ${
             isDark
-              ? 'bg-slate-900/90 border-slate-700 text-slate-300 hover:text-white'
-              : 'bg-white/92 border-slate-200 text-slate-600 hover:text-slate-900'
+              ? 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+              : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
           }`}
           title="快捷键 H 展开或收起控制栏"
         >
@@ -1328,8 +1700,8 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
           <div
             className={`px-2.5 py-2 rounded-xl border shadow-sm flex items-center gap-1.5 flex-wrap justify-center text-xs ${
               isDark
-                ? 'bg-slate-900/92 border-slate-700 text-slate-200'
-                : 'bg-white/94 border-slate-200 text-slate-700'
+                ? 'bg-slate-900 border-slate-700 text-slate-200'
+                : 'bg-white border-slate-200 text-slate-700'
             }`}
           >
             {/* Camera Presets */}
@@ -1338,8 +1710,12 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
                 [
                   { id: 'overview', label: '全景视角' },
                   { id: 'top', label: '俯视平面' },
-                  { id: 'pcs', label: '变流区' },
-                  { id: 'battery', label: '电池舱' }
+                  ...(hasMultiSubArrays
+                    ? [
+                        { id: 'arr1' as CameraPreset, label: '1# 子阵' },
+                        { id: 'arr2' as CameraPreset, label: '2# 子阵' }
+                      ]
+                    : [])
                 ] as { id: CameraPreset; label: string }[]
               ).map(p => (
                 <button
@@ -1373,13 +1749,6 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
                     ? 'text-slate-600 cursor-not-allowed'
                     : 'text-slate-400 cursor-not-allowed'
                 }`}
-                title={
-                  faultDevices.length > 0
-                    ? '平滑聚焦至当前故障设备'
-                    : warningDevices.length > 0
-                    ? '聚焦至预警设备'
-                    : '当前无故障或预警设备'
-                }
               >
                 <AlertTriangle className="w-3.5 h-3.5" />
                 <span>{faultDevices.length > 0 ? '定位故障' : '定位异常'}</span>
@@ -1388,7 +1757,6 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
 
             <span className={`w-px h-4 mx-1 ${isDark ? 'bg-slate-700' : 'bg-slate-200'}`} />
 
-            {/* Toggles */}
             <button
               type="button"
               onClick={() => setShowLabels(v => !v)}
@@ -1401,7 +1769,6 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
                   ? 'text-slate-400 hover:bg-slate-800'
                   : 'text-slate-500 hover:bg-slate-100'
               }`}
-              title="显示或隐藏设备 3D 锚点标签"
             >
               {showLabels ? <Tag className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
               <span>标签</span>
@@ -1409,16 +1776,7 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                setExplodePacks(v => {
-                  const next = !v;
-                  if (next) {
-                    setActivePreset('battery');
-                    apiRef.current?.flyToPreset('battery');
-                  }
-                  return next;
-                });
-              }}
+              onClick={() => setExplodePacks(v => !v)}
               className={`px-2 py-1 rounded-md whitespace-nowrap inline-flex items-center gap-1 cursor-pointer transition-colors ${
                 explodePacks
                   ? 'bg-teal-600 text-white font-semibold'
@@ -1426,7 +1784,7 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
                   ? 'text-slate-300 hover:bg-slate-800'
                   : 'text-slate-700 hover:bg-slate-100'
               }`}
-              title="交错抽出 ESS-BOX-01 内每簇 8 个 3D PACK 模组便于巡检与点选"
+              title="交错抽出所有储能舱内的 3D PACK 模组抽屉便于点选"
             >
               <Layers className="w-3.5 h-3.5" />
               <span>{explodePacks ? '收起PACK' : '拆解PACK'}</span>
@@ -1444,7 +1802,6 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
                   ? 'text-slate-400 hover:bg-slate-800'
                   : 'text-slate-500 hover:bg-slate-100'
               }`}
-              title="显示或隐藏母线能流光束"
             >
               <Zap className="w-3.5 h-3.5" />
               <span>能流</span>
@@ -1458,7 +1815,6 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
                   ? 'hover:bg-slate-800 text-amber-300'
                   : 'hover:bg-slate-100 text-slate-700'
               }`}
-              title="切换日间浅色 / 监控深色环境"
             >
               {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
               <span>{isDark ? '浅色' : '深色'}</span>
@@ -1472,7 +1828,6 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
                   ? 'hover:bg-slate-800 text-slate-300'
                   : 'hover:bg-slate-100 text-slate-600'
               }`}
-              title="重置相机视角"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>重置</span>
@@ -1480,19 +1835,18 @@ export const EquipmentTopology3D: React.FC<EquipmentTopology3DProps> = ({
 
             <span className={`hidden md:inline-flex items-center gap-1 text-[10px] pl-1 ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
               <Eye className="w-3 h-3" />
-              <span>拖拽旋转 · 滚轮缩放 · 点击设备</span>
+              <span>点击 ESS 拉近 · 点击抽屉看 PACK</span>
             </span>
           </div>
         )}
       </div>
 
-      {/* Discrete Bottom-Right Drag Hint Icon when dock collapsed */}
       {!dockOpen && (
         <div
           className={`absolute bottom-3 right-3 z-20 px-2 py-1 rounded-md border text-[10px] inline-flex items-center gap-1 ${
             isDark
-              ? 'bg-slate-900/80 border-slate-700 text-slate-400'
-              : 'bg-white/88 border-slate-200 text-slate-500'
+              ? 'bg-slate-900 border-slate-700 text-slate-400'
+              : 'bg-white border-slate-200 text-slate-500'
           }`}
         >
           <Maximize2 className="w-3 h-3" />

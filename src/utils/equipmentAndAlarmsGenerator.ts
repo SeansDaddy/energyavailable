@@ -36,6 +36,8 @@ export interface EssPackItem {
   packName: string;
   clusterCode: string;
   essCode: string;
+  subArrayCode?: string;
+  subArrayName?: string;
   model: string;
   cellSpec: string;
   voltageV: number;
@@ -87,9 +89,12 @@ export interface PeriodDeviceStatus {
   availabilityContribution: number; // 0 ~ 100%
   latestConditionNotes: string;
   hasImpactedAvailability: boolean;
-  // ESS → 簇 → PACK 层级信息（仅 BMS_CLUSTER 包含）
+  // 子阵 → ESS → 簇 → PACK 层级信息（BMS_CLUSTER 及归属子阵的 PCS_INVERTER 包含）
+  subArrayCode?: string;
+  subArrayName?: string;
   essCode?: string;
   essName?: string;
+  pairedClusterCode?: string;
   packs?: EssPackItem[];
 }
 
@@ -1257,4 +1262,414 @@ export function buildEssHierarchy(site: Site, devices: PeriodDeviceStatus[]): Es
   };
 }
 
+/**
+ * Build the authentic 2 Sub-arrays × 4 ESS containers × 2 BMS clusters × 8 PACK modules hierarchy.
+ * Real BMS-RACK-01..04 clusters from `devices` preserve their exact codes, statuses, and alarm links
+ * inside ARR-01 (ESS-01-01..01-04).
+ */
+export function buildTwoSubArrayBmsHierarchy(
+  site: Site,
+  devices: PeriodDeviceStatus[]
+): PeriodDeviceStatus[] {
+  const existingClusters = devices.filter(d => d.deviceType === 'BMS_CLUSTER');
+  const result: PeriodDeviceStatus[] = [];
 
+  for (let arrIdx = 1; arrIdx <= 2; arrIdx++) {
+    const arrPad = String(arrIdx).padStart(2, '0');
+    const subArrayCode = `ARR-${arrPad}`;
+    const subArrayName = `${arrIdx}# 子阵`;
+
+    for (let essIdx = 1; essIdx <= 4; essIdx++) {
+      const essPad = String(essIdx).padStart(2, '0');
+      const essCode = `ESS-${arrPad}-${essPad}`;
+      const essName = `${arrIdx}#-${essIdx}# 储能舱`;
+      const globalEssIndex = (arrIdx - 1) * 4 + (essIdx - 1); // 0..7
+
+      // Slot 1 (primary cluster): reuse real site BMS cluster if available (preserves real fault/alarm linkage)
+      const realCluster = existingClusters[globalEssIndex];
+      const c1: PeriodDeviceStatus = realCluster
+        ? {
+            ...realCluster,
+            subArrayCode,
+            subArrayName,
+            essCode,
+            essName
+          }
+        : {
+            id: `bms-${arrPad}-${essPad}-c01`,
+            deviceCode: `${essCode}-C01`,
+            deviceName: `${arrIdx}#-${essIdx}# 主电池簇 (C01)`,
+            deviceType: 'BMS_CLUSTER',
+            model: 'CATL-LFP-280Ah',
+            isKeyDevice: true,
+            ratedPowerKw: Math.round(((site.capacityMw || 2.5) * 1000) / 16),
+            periodStatus: 'NORMAL',
+            periodStatusLabel: '正常运行',
+            faultCountInPeriod: 0,
+            alarmCountInPeriod: 0,
+            totalInterruptionMinutesInPeriod: 0,
+            ecoOutageMinutesInPeriod: 0,
+            availabilityContribution: 100,
+            latestConditionNotes: `${subArrayName} ${essCode} 主簇电压、温升及压差正常。`,
+            hasImpactedAvailability: false,
+            subArrayCode,
+            subArrayName,
+            essCode,
+            essName
+          };
+      c1.packs = generatePacksForCluster(c1, essCode).map(p => ({
+        ...p,
+        subArrayCode,
+        subArrayName
+      }));
+      result.push(c1);
+
+      // Slot 2 (companion cluster): healthy secondary rack inside the same ESS container
+      const c2Code = `${essCode}-C02`;
+      const c2: PeriodDeviceStatus = {
+        id: `bms-${arrPad}-${essPad}-c02`,
+        deviceCode: c2Code,
+        deviceName: `${arrIdx}#-${essIdx}# 备电池簇 (C02)`,
+        deviceType: 'BMS_CLUSTER',
+        model: 'CATL-LFP-280Ah',
+        isKeyDevice: true,
+        ratedPowerKw: Math.round(((site.capacityMw || 2.5) * 1000) / 16),
+        periodStatus: 'NORMAL',
+        periodStatusLabel: '正常运行',
+        faultCountInPeriod: 0,
+        alarmCountInPeriod: 0,
+        totalInterruptionMinutesInPeriod: 0,
+        ecoOutageMinutesInPeriod: 0,
+        availabilityContribution: 100,
+        latestConditionNotes: `${subArrayName} ${essCode} 备簇电芯均衡良好，运行稳定。`,
+        hasImpactedAvailability: false,
+        subArrayCode,
+        subArrayName,
+        essCode,
+        essName
+      };
+      c2.packs = generatePacksForCluster(c2, essCode).map(p => ({
+        ...p,
+        subArrayCode,
+        subArrayName
+      }));
+      result.push(c2);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Build the 2:1 PCS-to-Cluster hierarchy under each Sub-array:
+ * Each Sub-array has 4 ESS × 2 Clusters = 8 Clusters → 16 PCS inverters (32 total across 2 Sub-arrays).
+ * Reuses existing real PCS devices from `devices` in the first slots of ARR-01 to preserve real faults/alarms/ECO.
+ */
+export function buildTwoSubArrayPcsHierarchy(
+  site: Site,
+  devices: PeriodDeviceStatus[],
+  bmsRacks: PeriodDeviceStatus[]
+): PeriodDeviceStatus[] {
+  const existingPcs = devices.filter(d => d.deviceType === 'PCS_INVERTER');
+  const result: PeriodDeviceStatus[] = [];
+
+  bmsRacks.forEach((cluster, cIdx) => {
+    const subArrayCode = cluster.subArrayCode || 'ARR-01';
+    const subArrayName = cluster.subArrayName || '1# 子阵';
+    const essCode = cluster.essCode || 'ESS-01-01';
+    const essName = cluster.essName || essCode;
+    const arrNum = subArrayCode.replace('ARR-', '');
+    const slotBase = cIdx * 2;
+    const perPcsKw = Math.max(
+      125,
+      Math.round(((site.capacityMw || 2.5) * 1000) / Math.max(1, bmsRacks.length * 2))
+    );
+
+    (['A', 'B'] as const).forEach((branch, bIdx) => {
+      const realPcs = existingPcs[slotBase + bIdx];
+      if (realPcs) {
+        result.push({
+          ...realPcs,
+          subArrayCode,
+          subArrayName,
+          essCode,
+          essName,
+          pairedClusterCode: cluster.deviceCode
+        });
+      } else {
+        const localIdx = (cIdx % 8) + 1;
+        const localPad = String(localIdx).padStart(2, '0');
+        const pcsCode = `PCS-${arrNum}-${localPad}${branch}`;
+        result.push({
+          id: `pcs-${arrNum}-${localPad}${branch.toLowerCase()}`,
+          deviceCode: pcsCode,
+          deviceName: `${subArrayName} ${essCode} 变流器 ${localPad}${branch}`,
+          deviceType: 'PCS_INVERTER',
+          model: 'SUN2000-200KTL-ESS',
+          isKeyDevice: true,
+          ratedPowerKw: perPcsKw,
+          periodStatus: 'NORMAL',
+          periodStatusLabel: '正常运行',
+          faultCountInPeriod: 0,
+          alarmCountInPeriod: 0,
+          totalInterruptionMinutesInPeriod: 0,
+          ecoOutageMinutesInPeriod: 0,
+          availabilityContribution: 100,
+          latestConditionNotes: `归属 ${subArrayName} · 与 ${cluster.deviceCode} 按 2:1 配比协同运行，逆变及并网状态正常。`,
+          hasImpactedAvailability: false,
+          subArrayCode,
+          subArrayName,
+          essCode,
+          essName,
+          pairedClusterCode: cluster.deviceCode
+        });
+      }
+    });
+  });
+
+  return result;
+}
+
+/**
+ * Convert an individual EssPackItem into a PACK-scoped PeriodDeviceStatus
+ * so floating drawers & 5-minute curves display authentic PACK-level metrics
+ * rather than leaking the parent BMS cluster's data.
+ */
+export function buildPackAsDeviceStatus(
+  pack: EssPackItem,
+  parentCluster: PeriodDeviceStatus
+): PeriodDeviceStatus {
+  const isFault = pack.status === 'FAULT';
+  const isWarn = pack.status === 'WARNING';
+  const isEco = pack.status === 'ECO_STANDBY';
+
+  const interruptionMins = pack.interruptionMinutes || 0;
+  // Daily availability base (1440 min) for individual PACK representation
+  const availPct = isFault
+    ? Number(Math.max(0, 100 - (interruptionMins / 1440) * 100).toFixed(2))
+    : isWarn
+    ? Number(Math.max(95, 99.85 - (pack.alarmCount || 1) * 0.05).toFixed(2))
+    : 100;
+
+  return {
+    id: pack.id,
+    deviceCode: pack.packCode,
+    deviceName: `${pack.packName} (${pack.cellSpec})`,
+    deviceType: 'BMS_CLUSTER',
+    model: pack.model,
+    isKeyDevice: true,
+    ratedPowerKw: Math.max(15, Math.round((parentCluster.ratedPowerKw || 320) / 8)),
+    periodStatus: pack.status,
+    periodStatusLabel: pack.statusLabel,
+    faultCountInPeriod: isFault ? 1 : 0,
+    alarmCountInPeriod: pack.alarmCount || 0,
+    totalInterruptionMinutesInPeriod: isFault ? interruptionMins : 0,
+    ecoOutageMinutesInPeriod: isEco ? parentCluster.ecoOutageMinutesInPeriod || 0 : 0,
+    ecoOutageReason: isEco ? parentCluster.ecoOutageReason : undefined,
+    availabilityContribution: availPct,
+    latestConditionNotes: `${pack.note}（实时采样：${pack.voltageV}V · ${pack.minTempC}~${pack.maxTempC}°C · 压差 ${pack.deltaMv}mV · SOC ${pack.socPct}% / SOH ${pack.sohPct}%）`,
+    hasImpactedAvailability: isFault || isWarn,
+    subArrayCode: pack.subArrayCode || parentCluster.subArrayCode,
+    subArrayName: pack.subArrayName || parentCluster.subArrayName,
+    essCode: pack.essCode || parentCluster.essCode,
+    essName: parentCluster.essName
+  };
+}
+
+/**
+ * Filter / adapt alarms specifically to a selected PACK module so healthy PACKs
+ * never display fault alarms belonging to sibling PACKs in the same cluster.
+ */
+export function buildPackScopedAlarms(
+  pack: EssPackItem,
+  parentCluster: PeriodDeviceStatus,
+  allAlarms: AvailabilityAlarmItem[]
+): AvailabilityAlarmItem[] {
+  if (pack.status === 'NORMAL' || pack.status === 'MAINTENANCE') {
+    return [];
+  }
+  const clusterAlarms = allAlarms.filter(
+    a =>
+      a.deviceCode === parentCluster.deviceCode ||
+      a.deviceName === parentCluster.deviceName
+  );
+  if (clusterAlarms.length > 0) {
+    return clusterAlarms.map((a, idx) => ({
+      ...a,
+      id: `${a.id}-${pack.packCode}-${idx}`,
+      deviceCode: pack.packCode,
+      deviceName: `${pack.packCode} ${pack.packName}`,
+      durationMinutes: pack.interruptionMinutes || a.durationMinutes,
+      equivalentInterruptionMinutes:
+        pack.status === 'FAULT'
+          ? pack.interruptionMinutes || a.equivalentInterruptionMinutes
+          : 0,
+      title:
+        pack.status === 'FAULT'
+          ? `[${pack.packCode}] 单体压差/电芯温升越限跳闸 (${a.title})`
+          : `[${pack.packCode}] 模组温度一级预警 (${a.title})`
+    }));
+  }
+
+  return [];
+}
+
+const GROUP_STATUS_RANK: Record<PeriodDeviceStatus['periodStatus'], number> = {
+  NORMAL: 0,
+  MAINTENANCE: 1,
+  ECO_STANDBY: 2,
+  WARNING: 3,
+  FAULT: 4
+};
+
+function aggregateGroupStatus(
+  clusters: PeriodDeviceStatus[]
+): {
+  worstStatus: PeriodDeviceStatus['periodStatus'];
+  worstLabel: string;
+  faultCount: number;
+  alarmCount: number;
+  slaMins: number;
+  ecoMins: number;
+  ratedPowerKw: number;
+  availPct: number;
+} {
+  let worstStatus: PeriodDeviceStatus['periodStatus'] = 'NORMAL';
+  let worstLabel = '正常运行';
+  let faultCount = 0;
+  let alarmCount = 0;
+  let slaMins = 0;
+  let ecoMins = 0;
+  let ratedPowerKw = 0;
+  let availSum = 0;
+
+  clusters.forEach(c => {
+    if (GROUP_STATUS_RANK[c.periodStatus] > GROUP_STATUS_RANK[worstStatus]) {
+      worstStatus = c.periodStatus;
+      worstLabel = c.periodStatusLabel;
+    }
+    faultCount += c.faultCountInPeriod || 0;
+    alarmCount += c.alarmCountInPeriod || 0;
+    slaMins += c.totalInterruptionMinutesInPeriod || 0;
+    ecoMins += c.ecoOutageMinutesInPeriod || 0;
+    ratedPowerKw += c.ratedPowerKw || 0;
+    availSum += c.availabilityContribution ?? 100;
+  });
+
+  const availPct =
+    clusters.length > 0 ? Number((availSum / clusters.length).toFixed(2)) : 100;
+
+  return {
+    worstStatus,
+    worstLabel,
+    faultCount,
+    alarmCount,
+    slaMins,
+    ecoMins,
+    ratedPowerKw,
+    availPct
+  };
+}
+
+/**
+ * Aggregate a Sub-array (ARR-01 / ARR-02) into a PeriodDeviceStatus
+ * so the Asset Directory Tree displays Sub-array level availability, curves, and alarms.
+ */
+export function buildSubArrayAsDeviceStatus(
+  subArrayCode: string,
+  subArrayName: string,
+  clusters: PeriodDeviceStatus[],
+  essCount: number,
+  packCount: number,
+  faultPackCount: number,
+  warnPackCount: number,
+  pcsUnits: PeriodDeviceStatus[] = []
+): PeriodDeviceStatus {
+  const agg = aggregateGroupStatus([...clusters, ...pcsUnits]);
+  const pcsFaultCount = pcsUnits.filter(p => p.periodStatus === 'FAULT').length;
+  const pcsWarnCount = pcsUnits.filter(p => p.periodStatus === 'WARNING').length;
+  const pcsText = pcsUnits.length > 0 ? ` / ${pcsUnits.length} 台 PCS (2:1)` : '';
+  const pcsIssueText =
+    pcsFaultCount > 0 || pcsWarnCount > 0
+      ? `，PCS 故障 ${pcsFaultCount} 台 / 预警 ${pcsWarnCount} 台`
+      : '';
+  const notes =
+    agg.worstStatus === 'FAULT'
+      ? `${subArrayName}下辖 ${essCount} 个储能舱 / ${clusters.length} 个电池簇${pcsText} / ${packCount} 个 PACK，其中 ${faultPackCount} 个故障模组、${warnPackCount} 个预警模组${pcsIssueText}，累计 SLA 停机 ${agg.slaMins} 分钟。`
+      : agg.worstStatus === 'WARNING'
+      ? `${subArrayName}下辖 ${essCount} 个储能舱 / ${clusters.length} 个电池簇${pcsText} / ${packCount} 个 PACK，当前存在 ${warnPackCount} 个预警模组${pcsIssueText}，整体运行可控。`
+      : agg.worstStatus === 'ECO_STANDBY'
+      ? `${subArrayName}受外部电网限电影响处于 ECO 外因待机（${agg.ecoMins} 分钟，已免责核减）。`
+      : `${subArrayName}下辖 ${essCount} 个储能舱 / ${clusters.length} 个电池簇${pcsText} / ${packCount} 个 PACK，全量运行正常。`;
+
+  return {
+    id: `subarray-${subArrayCode}`,
+    deviceCode: subArrayCode,
+    deviceName: `${subArrayName} (${essCount} 储能舱汇总)`,
+    deviceType: 'BMS_CLUSTER',
+    model: `子阵聚合 · ${essCount}ESS/${clusters.length}簇/${pcsUnits.length}PCS`,
+    isKeyDevice: true,
+    ratedPowerKw: agg.ratedPowerKw,
+    periodStatus: agg.worstStatus,
+    periodStatusLabel: agg.worstLabel,
+    faultCountInPeriod: agg.faultCount,
+    alarmCountInPeriod: agg.alarmCount,
+    totalInterruptionMinutesInPeriod: agg.slaMins,
+    ecoOutageMinutesInPeriod: agg.ecoMins,
+    availabilityContribution: agg.availPct,
+    latestConditionNotes: notes,
+    hasImpactedAvailability: agg.slaMins > 0 || agg.alarmCount > 0,
+    subArrayCode,
+    subArrayName
+  };
+}
+
+/**
+ * Aggregate an ESS container (ESS-01-01 .. ESS-02-04) into a PeriodDeviceStatus
+ * so the Asset Directory Tree displays ESS-level availability, curves, and alarms.
+ */
+export function buildEssAsDeviceStatus(
+  essCode: string,
+  essName: string,
+  subArrayCode: string,
+  subArrayName: string,
+  clusters: PeriodDeviceStatus[],
+  packCount: number,
+  faultPackCount: number,
+  warnPackCount: number,
+  pcsUnits: PeriodDeviceStatus[] = []
+): PeriodDeviceStatus {
+  const agg = aggregateGroupStatus([...clusters, ...pcsUnits]);
+  const pcsText = pcsUnits.length > 0 ? ` / ${pcsUnits.length} 台 PCS (2:1)` : '';
+  const notes =
+    agg.worstStatus === 'FAULT'
+      ? `${essCode} 内含 ${clusters.length} 个电池簇${pcsText} / ${packCount} 个 PACK，其中 ${faultPackCount} 个故障模组、${warnPackCount} 个预警模组，累计 SLA 停机 ${agg.slaMins} 分钟。`
+      : agg.worstStatus === 'WARNING'
+      ? `${essCode} 内含 ${clusters.length} 个电池簇${pcsText} / ${packCount} 个 PACK，当前存在 ${warnPackCount} 个预警模组，建议关注温升及压差趋势。`
+      : agg.worstStatus === 'ECO_STANDBY'
+      ? `${essCode} 处于 ECO 外因停机待机（${agg.ecoMins} 分钟，SLA 考核已免责）。`
+      : `${essCode} 内含 ${clusters.length} 个电池簇${pcsText} / ${packCount} 个 PACK，压差与温升均在正常范围。`;
+
+  return {
+    id: `ess-${essCode}`,
+    deviceCode: essCode,
+    deviceName: `${essName}`,
+    deviceType: 'BMS_CLUSTER',
+    model: `储能预制舱 · ${clusters.length}簇/${pcsUnits.length}PCS/${packCount}PACK`,
+    isKeyDevice: true,
+    ratedPowerKw: agg.ratedPowerKw,
+    periodStatus: agg.worstStatus,
+    periodStatusLabel: agg.worstLabel,
+    faultCountInPeriod: agg.faultCount,
+    alarmCountInPeriod: agg.alarmCount,
+    totalInterruptionMinutesInPeriod: agg.slaMins,
+    ecoOutageMinutesInPeriod: agg.ecoMins,
+    availabilityContribution: agg.availPct,
+    latestConditionNotes: notes,
+    hasImpactedAvailability: agg.slaMins > 0 || agg.alarmCount > 0,
+    subArrayCode,
+    subArrayName,
+    essCode,
+    essName
+  };
+}

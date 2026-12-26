@@ -3,6 +3,7 @@ import { Site, WorkOrder, DailySnapshot, FiveMinAvailabilityPoint } from '../../
 import { FiveMinAvailabilityDotsView, FiveMinTimeRangeLinkageInfo } from '../sites/FiveMinAvailabilityDotsView';
 import { DimensionEquipmentAndAlarmsSection } from './DimensionEquipmentAndAlarmsSection';
 import { AvailabilityComboChart } from './AvailabilityComboChart';
+import { SiteAvailabilityHeroCard } from './SiteAvailabilityHeroCard';
 import {
   Calendar,
   Clock,
@@ -90,7 +91,7 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
   onOpenDetailTab
 }) => {
   const [cycle, setCycle] = useState<MonitoringCycle>('5min');
-  
+
   const snapshots = site.dailySnapshots || [];
   const defaultDate =
     initialSelectedDate ||
@@ -196,8 +197,12 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
     const passedDays = filteredDailyData.filter(d => !d.isBreached).length;
     const breachedDays = totalDays - passedDays;
     const passRate = Number(((passedDays / totalDays) * 100).toFixed(1));
-    const totalInterruptionMins = filteredDailyData.reduce((acc, d) => acc + d.pcsInterruptionMins, 0);
-    const totalMaintenanceMins = filteredDailyData.reduce((acc, d) => acc + d.plannedMaintenanceMins, 0);
+    const totalInterruptionMins = Number(
+      filteredDailyData.reduce((acc, d) => acc + d.pcsInterruptionMins, 0).toFixed(1)
+    );
+    const totalMaintenanceMins = Number(
+      filteredDailyData.reduce((acc, d) => acc + d.plannedMaintenanceMins, 0).toFixed(1)
+    );
 
     let minDay = filteredDailyData[0];
     filteredDailyData.forEach(d => {
@@ -238,8 +243,12 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
 
         const dayCount = slice.length;
         const avgAvail = Number((slice.reduce((acc, d) => acc + d.availability, 0) / dayCount).toFixed(2));
-        const interruptionMins = slice.reduce((acc, d) => acc + d.pcsInterruptionMins, 0);
-        const maintenanceMins = slice.reduce((acc, d) => acc + d.plannedMaintenanceMins, 0);
+        const interruptionMins = Number(
+          slice.reduce((acc, d) => acc + d.pcsInterruptionMins, 0).toFixed(1)
+        );
+        const maintenanceMins = Number(
+          slice.reduce((acc, d) => acc + d.plannedMaintenanceMins, 0).toFixed(1)
+        );
         const totalEvents = slice.reduce((acc, d) => acc + d.eventsCount, 0);
         const isBreached = avgAvail < site.slaThreshold;
         const gap = Number((avgAvail - site.slaThreshold).toFixed(2));
@@ -292,7 +301,9 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
     const avgAvail = Number(
       (filteredWeeklyData.reduce((acc, w) => acc + w.avgAvailability, 0) / totalWeeks).toFixed(2)
     );
-    const totalInterruptionMins = filteredWeeklyData.reduce((acc, w) => acc + w.interruptionMins, 0);
+    const totalInterruptionMins = Number(
+      filteredWeeklyData.reduce((acc, w) => acc + w.interruptionMins, 0).toFixed(1)
+    );
 
     let worstWeek = filteredWeeklyData[0];
     let bestWeek = filteredWeeklyData[0];
@@ -324,7 +335,11 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
   const monthlyData = useMemo(() => {
     const isCurrentBreached = site.currentAvailability < site.slaThreshold;
     const curInterruption = site.mergedFaults
-      ? site.mergedFaults.reduce((acc, f) => acc + f.equivalentInterruptionMinutes, 0)
+      ? Number(
+          site.mergedFaults
+            .reduce((acc, f) => acc + f.equivalentInterruptionMinutes, 0)
+            .toFixed(1)
+        )
       : 185;
 
     return [
@@ -525,7 +540,9 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
     const avgAvail = Number(
       (filteredMonthlyData.reduce((acc, m) => acc + m.availability, 0) / totalMonths).toFixed(2)
     );
-    const totalInterruptionMins = filteredMonthlyData.reduce((acc, m) => acc + m.interruptionMins, 0);
+    const totalInterruptionMins = Number(
+      filteredMonthlyData.reduce((acc, m) => acc + m.interruptionMins, 0).toFixed(1)
+    );
     const totalPenalty = filteredMonthlyData.reduce((acc, m) => acc + m.penaltyAmount, 0);
 
     let worstMonth = filteredMonthlyData[0];
@@ -681,7 +698,9 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
     const totalInterruptionHours = Number(
       filteredYearlyData.reduce((acc, y) => acc + y.interruptionHours, 0).toFixed(1)
     );
-    const totalInterruptionMins = filteredYearlyData.reduce((acc, y) => acc + y.interruptionMins, 0);
+    const totalInterruptionMins = Number(
+      filteredYearlyData.reduce((acc, y) => acc + y.interruptionMins, 0).toFixed(1)
+    );
     const totalPenalty = filteredYearlyData.reduce((acc, y) => acc + y.penaltyAmount, 0);
 
     let worstYear = filteredYearlyData[0];
@@ -801,119 +820,54 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
   };
 
   return (
-    <div className="space-y-5 animate-in fade-in duration-150">
-      {/* Dimension Selection Navigation Bar */}
-      <div className="bg-white border border-slate-200 rounded-lg p-3 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* 5 Dimension Buttons */}
-          <button
-            id="btn-cycle-5min"
-            onClick={() => setCycle('5min')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all border ${
-              cycle === '5min'
-                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            <Zap className={`w-3.5 h-3.5 ${cycle === '5min' ? 'text-white' : 'text-amber-500'}`} />
-            <span>5分钟维度</span>
-          </button>
+    <div className="space-y-4 animate-in fade-in duration-150">
+      {/* Hero Focus Card (First Visual Anchor: 36px Total Availability vs SLA + Responsibility Attribution) */}
+      {overviewOnly && (
+        <SiteAvailabilityHeroCard
+          site={site}
+          workOrders={workOrders}
+          onNavigateTab={onNavigateTab}
+        />
+      )}
 
-          <button
-            id="btn-cycle-daily"
-            onClick={() => setCycle('daily')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all border ${
-              cycle === 'daily'
-                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            <Calendar className={`w-3.5 h-3.5 ${cycle === 'daily' ? 'text-white' : 'text-blue-500'}`} />
-            <span>日维度</span>
-          </button>
-
-          <button
-            id="btn-cycle-weekly"
-            onClick={() => setCycle('weekly')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all border ${
-              cycle === 'weekly'
-                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            <CalendarDays className={`w-3.5 h-3.5 ${cycle === 'weekly' ? 'text-white' : 'text-indigo-500'}`} />
-            <span>周维度</span>
-          </button>
-
-          <button
-            id="btn-cycle-monthly"
-            onClick={() => setCycle('monthly')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all border ${
-              cycle === 'monthly'
-                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            <CalendarRange className={`w-3.5 h-3.5 ${cycle === 'monthly' ? 'text-white' : 'text-emerald-500'}`} />
-            <span>月维度</span>
-          </button>
-
-          <button
-            id="btn-cycle-yearly"
-            onClick={() => setCycle('yearly')}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all border ${
-              cycle === 'yearly'
-                ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            <Layers className={`w-3.5 h-3.5 ${cycle === 'yearly' ? 'text-white' : 'text-purple-500'}`} />
-            <span>年维度</span>
-          </button>
+      {/* Streamlined Dimension Selection Navigation Bar (Zero Duplicate Header Actions) */}
+      <div className="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {(
+            [
+              { id: '5min', label: '5分钟维度', icon: Zap },
+              { id: 'daily', label: '日维度', icon: Calendar },
+              { id: 'weekly', label: '周维度', icon: CalendarDays },
+              { id: 'monthly', label: '月维度', icon: CalendarRange },
+              { id: 'yearly', label: '年维度', icon: Layers }
+            ] as const
+          ).map(dim => {
+            const DimIcon = dim.icon;
+            const active = cycle === dim.id;
+            return (
+              <button
+                key={dim.id}
+                type="button"
+                id={`btn-cycle-${dim.id}`}
+                onClick={() => setCycle(dim.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors border cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-slate-900 text-white border-slate-900 font-semibold'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <DimIcon className={`w-3.5 h-3.5 ${active ? 'text-white' : 'text-slate-400'}`} />
+                <span>{dim.label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Contract SLA Reference & Current Contract Year Dates */}
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <div className="text-slate-500 flex items-center gap-1.5">
-            <span>当年可用度合同周期:</span>
-            <span className="font-mono font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-              {contractStartDate} 至 {contractEndDate}
-            </span>
-          </div>
-          <div className="text-slate-500 flex items-center gap-1.5">
-            <span>合同 SLA 门槛:</span>
-            <strong className="text-blue-600 font-mono">{site.slaThreshold}%</strong>
-          </div>
-          {onViewContract && (
-            <button
-              onClick={onViewContract}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-semibold transition-colors shadow-2xs whitespace-nowrap"
-              title={contractTitle ? `跳转查看合同【${contractTitle}】` : '跳转前往合同与履约台账查看或录入合同'}
-            >
-              <Link2 className="w-3.5 h-3.5 text-blue-600" />
-              <span>{contractNo ? `查看合同 (${contractNo})` : '录入关联合同'}</span>
-            </button>
-          )}
-          {onOpenRecalculateModal && (
-            <button
-              onClick={onOpenRecalculateModal}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-semibold transition-colors shadow-2xs whitespace-nowrap"
-              title="对指定时间段重新统计并刷新单站可用度指标"
-            >
-              <Calculator className="w-3.5 h-3.5 text-emerald-600" />
-              <span>指定时段重算可用度</span>
-            </button>
-          )}
-          {onOpenArchiveModal && (
-            <button
-              onClick={onOpenArchiveModal}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold transition-colors shadow-2xs"
-              title="查询之前每年合同的可用度监控归档信息与履约审计报告"
-            >
-              <Archive className="w-3.5 h-3.5 text-indigo-600" />
-              <span>历年合同可用度归档</span>
-            </button>
-          )}
+        {/* Right Side: Clean SLA Reference */}
+        <div className="flex items-center gap-3 text-xs">
+          <span className="text-slate-500 font-mono tabular-nums">
+            合同期 {contractStartDate} ~ {contractEndDate} · SLA {site.slaThreshold.toFixed(2)}%
+          </span>
         </div>
       </div>
 
@@ -921,13 +875,14 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
       {/* 1. FIVE-MINUTE DIMENSION (5分钟)                                          */}
       {/* ========================================================================= */}
       {cycle === '5min' && (
-        <div className="space-y-5 animate-in fade-in duration-150">
+        <div className="space-y-4 animate-in fade-in duration-150">
           <FiveMinAvailabilityDotsView
             site={site}
             activeDate={activeDate}
             onChangeDate={handleDateClick}
             workOrders={workOrders}
             onNavigateTab={onNavigateTab}
+            compactOverview={overviewOnly}
             timeWindow={fiveMinTimeWindow}
             onTimeWindowChange={w => {
               setFiveMinTimeWindow(w);
@@ -955,22 +910,13 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
             onTimeRangeLinkageChange={handle5MinTimeRangeLinkageChange}
           />
 
-          {/* 5-Min Time Range Linkage Control Bar */}
-          <div className="bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-slate-50 border border-blue-200/80 rounded-xl p-3 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+          {/* 5-Min Time Range Linkage Control Bar & Equipment Status */}
+          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="p-1 rounded bg-blue-600 text-white">
-                <Link2 className="w-3.5 h-3.5" />
-              </span>
-              <span className="font-bold text-slate-800">核心设备联动时段:</span>
-              <span className="font-mono font-bold text-blue-800 bg-white px-2.5 py-1 rounded border border-blue-200 shadow-2xs">
+              <Link2 className="w-3.5 h-3.5 text-slate-500" />
+              <span className="font-semibold text-slate-900">核心设备联动时段:</span>
+              <span className="font-mono tabular-nums font-semibold text-slate-900 bg-white px-2.5 py-0.5 rounded border border-slate-200">
                 {fiveMinTimeRangeLabel}
-              </span>
-              <span className="text-[11px] text-slate-500">
-                {fiveMinLinkageMode === 'selected'
-                  ? '（已聚焦图表/表格选中的单打点时刻，精准呈现该时刻设备运行工况与瞬时报警）'
-                  : fiveMinLinkageMode === 'all'
-                  ? '（已联动当日全天 288 点打点走势全时段，展示全日设备工况与扣减明细）'
-                  : '（已联动上方打点走势自定义/筛选时段，展示该时段设备运行、告警与停机统计）'}
               </span>
             </div>
 
@@ -981,13 +927,13 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
                   setFiveMinLinkageMode('window');
                   setFiveMinSelectedPointIndex(null);
                 }}
-                className={`px-2.5 py-1 rounded-md transition-all font-semibold ${
+                className={`px-2.5 py-1 rounded-md transition-colors font-medium border cursor-pointer ${
                   fiveMinLinkageMode === 'window'
-                    ? 'bg-blue-600 text-white shadow-2xs'
-                    : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 hover:bg-slate-100 border-slate-300'
                 }`}
               >
-                走势时段联动 ({fiveMinLinkageInfo?.windowLabel || '筛选时段'})
+                走势时段 ({fiveMinLinkageInfo?.windowLabel || '筛选时段'})
               </button>
               <button
                 type="button"
@@ -995,31 +941,17 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
                   setFiveMinLinkageMode('all');
                   setFiveMinSelectedPointIndex(null);
                 }}
-                className={`px-2.5 py-1 rounded-md transition-all font-semibold ${
+                className={`px-2.5 py-1 rounded-md transition-colors font-medium border cursor-pointer ${
                   fiveMinLinkageMode === 'all'
-                    ? 'bg-blue-600 text-white shadow-2xs'
-                    : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 hover:bg-slate-100 border-slate-300'
                 }`}
               >
-                全天288点汇总
+                全天288点
               </button>
-              {fiveMinLinkageInfo?.selectedPoint && (
-                <button
-                  type="button"
-                  onClick={() => setFiveMinLinkageMode('selected')}
-                  className={`px-2.5 py-1 rounded-md transition-all font-semibold ${
-                    fiveMinLinkageMode === 'selected'
-                      ? 'bg-blue-600 text-white shadow-2xs'
-                      : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-                  }`}
-                >
-                  聚焦单点 ({fiveMinLinkageInfo.selectedPoint.time})
-                </button>
-              )}
             </div>
           </div>
 
-          {/* Equipment Status & Availability Alarms for 5-Min Dimension */}
           <DimensionEquipmentAndAlarmsSection
             site={site}
             startDate={effective5MinStart}
@@ -1450,73 +1382,72 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
             </div>
           )}
 
-          {/* Daily Time Range Linkage Control Bar */}
-          <div className="bg-gradient-to-r from-blue-50/70 via-indigo-50/40 to-slate-50 border border-blue-200/80 rounded-xl p-3 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="p-1 rounded bg-blue-600 text-white">
-                <Link2 className="w-3.5 h-3.5" />
-              </span>
-              <span className="font-bold text-slate-800">核心设备联动时段:</span>
-              <span className="font-mono font-bold text-blue-800 bg-white px-2.5 py-1 rounded border border-blue-200 shadow-2xs">
-                {dailyTimeRangeLabel}
-              </span>
-              <span className="text-[11px] text-slate-500">
-                {dailyLinkageMode === 'selected'
-                  ? '（已聚焦选中单日，下方设备状态呈现该日详细运行与停运扣减）'
-                  : '（已联动当前自定义全区间，展示全区间累计工况与告警明细）'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setDailyLinkageMode('range')}
-                className={`px-2.5 py-1 rounded-md transition-all font-semibold ${
-                  dailyLinkageMode === 'range'
-                    ? 'bg-blue-600 text-white shadow-2xs'
-                    : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-                }`}
-              >
-                全区间汇总 ({dayStartDate} ~ {dayEndDate})
-              </button>
-              {selectedDailyDate && (
-                <button
-                  type="button"
-                  onClick={() => setDailyLinkageMode('selected')}
-                  className={`px-2.5 py-1 rounded-md transition-all font-semibold ${
-                    dailyLinkageMode === 'selected'
-                      ? 'bg-blue-600 text-white shadow-2xs'
-                      : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-                  }`}
-                >
-                  聚焦单日 ({selectedDailyDate})
-                </button>
-              )}
-            </div>
-          </div>
+          {/* Daily Time Range Linkage Control Bar & Equipment Status */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="p-1 rounded bg-white border border-slate-200 text-slate-600">
+                    <Link2 className="w-3.5 h-3.5" />
+                  </span>
+                  <span className="font-semibold text-slate-900">核心设备联动时段:</span>
+                  <span className="font-mono font-medium text-slate-700 bg-white px-2.5 py-1 rounded border border-slate-200 tabular-nums">
+                    {dailyTimeRangeLabel}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    {dailyLinkageMode === 'selected'
+                      ? '（已聚焦选中单日，下方设备状态呈现该日详细运行与停运扣减）'
+                      : '（已联动当前自定义全区间，展示全区间累计工况与告警明细）'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setDailyLinkageMode('range')}
+                    className={`px-2.5 py-1 rounded-md transition-colors font-medium border ${
+                      dailyLinkageMode === 'range'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-300'
+                    }`}
+                  >
+                    全区间汇总 ({dayStartDate} ~ {dayEndDate})
+                  </button>
+                  {selectedDailyDate && (
+                    <button
+                      type="button"
+                      onClick={() => setDailyLinkageMode('selected')}
+                      className={`px-2.5 py-1 rounded-md transition-colors font-medium border ${
+                        dailyLinkageMode === 'selected'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-300'
+                      }`}
+                    >
+                      聚焦单日 ({selectedDailyDate})
+                    </button>
+                  )}
+                </div>
+              </div>
 
-          {/* Equipment Status & Availability Alarms for Daily Dimension */}
-          <DimensionEquipmentAndAlarmsSection
-            site={site}
-            startDate={effectiveDailyStart}
-            endDate={effectiveDailyEnd}
-            dimension="daily"
-            timeRangeLabel={dailyTimeRangeLabel}
-            workOrders={workOrders}
-            onNavigateTab={onNavigateTab}
-            linkageMode={dailyLinkageMode}
-            onResetToRange={() => setDailyLinkageMode('range')}
-            overviewOnly={overviewOnly}
-            onOpenDetailTab={
-              onOpenDetailTab
-                ? () =>
-                    onOpenDetailTab({
-                      dimension: 'daily',
-                      startDate: effectiveDailyStart,
-                      endDate: effectiveDailyEnd,
-                      timeRangeLabel: dailyTimeRangeLabel
-                    })
-                : undefined
-            }
+              <DimensionEquipmentAndAlarmsSection
+              site={site}
+              startDate={effectiveDailyStart}
+              endDate={effectiveDailyEnd}
+              dimension="daily"
+              timeRangeLabel={dailyTimeRangeLabel}
+              workOrders={workOrders}
+              onNavigateTab={onNavigateTab}
+              linkageMode={dailyLinkageMode}
+              onResetToRange={() => setDailyLinkageMode('range')}
+              overviewOnly={overviewOnly}
+              onOpenDetailTab={
+                onOpenDetailTab
+                  ? () =>
+                      onOpenDetailTab({
+                        dimension: 'daily',
+                        startDate: effectiveDailyStart,
+                        endDate: effectiveDailyEnd,
+                        timeRangeLabel: dailyTimeRangeLabel
+                      })
+                  : undefined
+              }
           />
         </div>
       )}
@@ -1914,73 +1845,72 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
             </div>
           )}
 
-          {/* Weekly Time Range Linkage Control Bar */}
-          <div className="bg-gradient-to-r from-indigo-50/70 via-purple-50/40 to-slate-50 border border-indigo-200/80 rounded-xl p-3 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="p-1 rounded bg-indigo-600 text-white">
-                <Link2 className="w-3.5 h-3.5" />
-              </span>
-              <span className="font-bold text-slate-800">核心设备联动时段:</span>
-              <span className="font-mono font-bold text-indigo-800 bg-white px-2.5 py-1 rounded border border-indigo-200 shadow-2xs">
-                {weeklyTimeRangeLabel}
-              </span>
-              <span className="text-[11px] text-slate-500">
-                {weeklyLinkageMode === 'selected'
-                  ? '（已聚焦选中周，下方设备状态呈现该周运行与停运扣减）'
-                  : '（已联动当前筛选周区间，展示全区间累计工况与告警明细）'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setWeeklyLinkageMode('range')}
-                className={`px-2.5 py-1 rounded-md transition-all font-semibold ${
-                  weeklyLinkageMode === 'range'
-                    ? 'bg-indigo-600 text-white shadow-2xs'
-                    : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-                }`}
-              >
-                全周区间汇总 ({weekStart} ~ {weekEnd})
-              </button>
-              {selectedWeekNo && (
-                <button
-                  type="button"
-                  onClick={() => setWeeklyLinkageMode('selected')}
-                  className={`px-2.5 py-1 rounded-md transition-all font-semibold ${
-                    weeklyLinkageMode === 'selected'
-                      ? 'bg-indigo-600 text-white shadow-2xs'
-                      : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-                  }`}
-                >
-                  聚焦单周 ({selectedWeekNo})
-                </button>
-              )}
-            </div>
-          </div>
+          {/* Weekly Time Range Linkage Control Bar & Equipment Status */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="p-1 rounded bg-white border border-slate-200 text-slate-600">
+                    <Link2 className="w-3.5 h-3.5" />
+                  </span>
+                  <span className="font-semibold text-slate-900">核心设备联动时段:</span>
+                  <span className="font-mono font-medium text-slate-700 bg-white px-2.5 py-1 rounded border border-slate-200 tabular-nums">
+                    {weeklyTimeRangeLabel}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    {weeklyLinkageMode === 'selected'
+                      ? '（已聚焦选中周，下方设备状态呈现该周运行与停运扣减）'
+                      : '（已联动当前筛选周区间，展示全区间累计工况与告警明细）'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setWeeklyLinkageMode('range')}
+                    className={`px-2.5 py-1 rounded-md transition-colors font-medium border ${
+                      weeklyLinkageMode === 'range'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-300'
+                    }`}
+                  >
+                    全周区间汇总 ({weekStart} ~ {weekEnd})
+                  </button>
+                  {selectedWeekNo && (
+                    <button
+                      type="button"
+                      onClick={() => setWeeklyLinkageMode('selected')}
+                      className={`px-2.5 py-1 rounded-md transition-colors font-medium border ${
+                        weeklyLinkageMode === 'selected'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-300'
+                      }`}
+                    >
+                      聚焦单周 ({selectedWeekNo})
+                    </button>
+                  )}
+                </div>
+              </div>
 
-          {/* Equipment Status & Availability Alarms for Weekly Dimension */}
-          <DimensionEquipmentAndAlarmsSection
-            site={site}
-            startDate={effectiveWeeklyStart}
-            endDate={effectiveWeeklyEnd}
-            dimension="weekly"
-            timeRangeLabel={weeklyTimeRangeLabel}
-            workOrders={workOrders}
-            onNavigateTab={onNavigateTab}
-            linkageMode={weeklyLinkageMode}
-            onResetToRange={() => setWeeklyLinkageMode('range')}
-            overviewOnly={overviewOnly}
-            onOpenDetailTab={
-              onOpenDetailTab
-                ? () =>
-                    onOpenDetailTab({
-                      dimension: 'weekly',
-                      startDate: effectiveWeeklyStart,
-                      endDate: effectiveWeeklyEnd,
-                      timeRangeLabel: weeklyTimeRangeLabel
-                    })
-                : undefined
-            }
+              <DimensionEquipmentAndAlarmsSection
+              site={site}
+              startDate={effectiveWeeklyStart}
+              endDate={effectiveWeeklyEnd}
+              dimension="weekly"
+              timeRangeLabel={weeklyTimeRangeLabel}
+              workOrders={workOrders}
+              onNavigateTab={onNavigateTab}
+              linkageMode={weeklyLinkageMode}
+              onResetToRange={() => setWeeklyLinkageMode('range')}
+              overviewOnly={overviewOnly}
+              onOpenDetailTab={
+                onOpenDetailTab
+                  ? () =>
+                      onOpenDetailTab({
+                        dimension: 'weekly',
+                        startDate: effectiveWeeklyStart,
+                        endDate: effectiveWeeklyEnd,
+                        timeRangeLabel: weeklyTimeRangeLabel
+                      })
+                  : undefined
+              }
           />
         </div>
       )}
@@ -2385,73 +2315,72 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
             </div>
           )}
 
-          {/* Monthly Time Range Linkage Control Bar */}
-          <div className="bg-gradient-to-r from-emerald-50/70 via-teal-50/40 to-slate-50 border border-emerald-200/80 rounded-xl p-3 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="p-1 rounded bg-emerald-600 text-white">
-                <Link2 className="w-3.5 h-3.5" />
-              </span>
-              <span className="font-bold text-slate-800">核心设备联动时段:</span>
-              <span className="font-mono font-bold text-emerald-800 bg-white px-2.5 py-1 rounded border border-emerald-200 shadow-2xs">
-                {monthlyTimeRangeLabel}
-              </span>
-              <span className="text-[11px] text-slate-500">
-                {monthlyLinkageMode === 'selected'
-                  ? '（已聚焦选中单月，下方设备状态呈现该月运行工况与告警明细）'
-                  : '（已联动当前筛选月区间，展示全月度累计工况与告警明细）'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setMonthlyLinkageMode('range')}
-                className={`px-2.5 py-1 rounded-md transition-all font-semibold ${
-                  monthlyLinkageMode === 'range'
-                    ? 'bg-emerald-600 text-white shadow-2xs'
-                    : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-                }`}
-              >
-                全月区间汇总 ({monthStart} ~ {monthEnd})
-              </button>
-              {selectedMonth && (
-                <button
-                  type="button"
-                  onClick={() => setMonthlyLinkageMode('selected')}
-                  className={`px-2.5 py-1 rounded-md transition-all font-semibold ${
-                    monthlyLinkageMode === 'selected'
-                      ? 'bg-emerald-600 text-white shadow-2xs'
-                      : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-                  }`}
-                >
-                  聚焦单月 ({selectedMonth})
-                </button>
-              )}
-            </div>
-          </div>
+          {/* Monthly Time Range Linkage Control Bar & Equipment Status */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="p-1 rounded bg-white border border-slate-200 text-slate-600">
+                    <Link2 className="w-3.5 h-3.5" />
+                  </span>
+                  <span className="font-semibold text-slate-900">核心设备联动时段:</span>
+                  <span className="font-mono font-medium text-slate-700 bg-white px-2.5 py-1 rounded border border-slate-200 tabular-nums">
+                    {monthlyTimeRangeLabel}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    {monthlyLinkageMode === 'selected'
+                      ? '（已聚焦选中单月，下方设备状态呈现该月运行工况与告警明细）'
+                      : '（已联动当前筛选月区间，展示全月度累计工况与告警明细）'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setMonthlyLinkageMode('range')}
+                    className={`px-2.5 py-1 rounded-md transition-colors font-medium border ${
+                      monthlyLinkageMode === 'range'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-300'
+                    }`}
+                  >
+                    全月区间汇总 ({monthStart} ~ {monthEnd})
+                  </button>
+                  {selectedMonth && (
+                    <button
+                      type="button"
+                      onClick={() => setMonthlyLinkageMode('selected')}
+                      className={`px-2.5 py-1 rounded-md transition-colors font-medium border ${
+                        monthlyLinkageMode === 'selected'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-300'
+                      }`}
+                    >
+                      聚焦单月 ({selectedMonth})
+                    </button>
+                  )}
+                </div>
+              </div>
 
-          {/* Equipment Status & Availability Alarms for Monthly Dimension */}
-          <DimensionEquipmentAndAlarmsSection
-            site={site}
-            startDate={effectiveMonthlyStart}
-            endDate={effectiveMonthlyEnd}
-            dimension="monthly"
-            timeRangeLabel={monthlyTimeRangeLabel}
-            workOrders={workOrders}
-            onNavigateTab={onNavigateTab}
-            linkageMode={monthlyLinkageMode}
-            onResetToRange={() => setMonthlyLinkageMode('range')}
-            overviewOnly={overviewOnly}
-            onOpenDetailTab={
-              onOpenDetailTab
-                ? () =>
-                    onOpenDetailTab({
-                      dimension: 'monthly',
-                      startDate: effectiveMonthlyStart,
-                      endDate: effectiveMonthlyEnd,
-                      timeRangeLabel: monthlyTimeRangeLabel
-                    })
-                : undefined
-            }
+              <DimensionEquipmentAndAlarmsSection
+              site={site}
+              startDate={effectiveMonthlyStart}
+              endDate={effectiveMonthlyEnd}
+              dimension="monthly"
+              timeRangeLabel={monthlyTimeRangeLabel}
+              workOrders={workOrders}
+              onNavigateTab={onNavigateTab}
+              linkageMode={monthlyLinkageMode}
+              onResetToRange={() => setMonthlyLinkageMode('range')}
+              overviewOnly={overviewOnly}
+              onOpenDetailTab={
+                onOpenDetailTab
+                  ? () =>
+                      onOpenDetailTab({
+                        dimension: 'monthly',
+                        startDate: effectiveMonthlyStart,
+                        endDate: effectiveMonthlyEnd,
+                        timeRangeLabel: monthlyTimeRangeLabel
+                      })
+                  : undefined
+              }
           />
         </div>
       )}
@@ -2890,73 +2819,72 @@ export const AvailabilityDetailsTab: React.FC<AvailabilityDetailsTabProps> = ({
             </div>
           )}
 
-          {/* Yearly Time Range Linkage Control Bar */}
-          <div className="bg-gradient-to-r from-purple-50/70 via-indigo-50/40 to-slate-50 border border-purple-200/80 rounded-xl p-3 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="p-1 rounded bg-purple-600 text-white">
-                <Link2 className="w-3.5 h-3.5" />
-              </span>
-              <span className="font-bold text-slate-800">核心设备联动时段:</span>
-              <span className="font-mono font-bold text-purple-800 bg-white px-2.5 py-1 rounded border border-purple-200 shadow-2xs">
-                {yearlyTimeRangeLabel}
-              </span>
-              <span className="text-[11px] text-slate-500">
-                {yearlyLinkageMode === 'selected'
-                  ? '（已聚焦选中单年度，下方设备状态呈现该年度设备运行与停运分析）'
-                  : '（已联动当前筛选年度跨度，展示全年度累计工况与告警明细）'}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setYearlyLinkageMode('range')}
-                className={`px-2.5 py-1 rounded-md transition-all font-semibold ${
-                  yearlyLinkageMode === 'range'
-                    ? 'bg-purple-600 text-white shadow-2xs'
-                    : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-                }`}
-              >
-                全年度区间汇总 ({yearStart}年 ~ {yearEnd}年)
-              </button>
-              {selectedYear && (
-                <button
-                  type="button"
-                  onClick={() => setYearlyLinkageMode('selected')}
-                  className={`px-2.5 py-1 rounded-md transition-all font-semibold ${
-                    yearlyLinkageMode === 'selected'
-                      ? 'bg-purple-600 text-white shadow-2xs'
-                      : 'bg-white text-slate-600 hover:text-slate-900 border border-slate-200'
-                  }`}
-                >
-                  聚焦单年 ({selectedYear}年)
-                </button>
-              )}
-            </div>
-          </div>
+          {/* Yearly Time Range Linkage Control Bar & Equipment Status */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="p-1 rounded bg-white border border-slate-200 text-slate-600">
+                    <Link2 className="w-3.5 h-3.5" />
+                  </span>
+                  <span className="font-semibold text-slate-900">核心设备联动时段:</span>
+                  <span className="font-mono font-medium text-slate-700 bg-white px-2.5 py-1 rounded border border-slate-200 tabular-nums">
+                    {yearlyTimeRangeLabel}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    {yearlyLinkageMode === 'selected'
+                      ? '（已聚焦选中单年度，下方设备状态呈现该年度设备运行与停运分析）'
+                      : '（已联动当前筛选年度跨度，展示全年度累计工况与告警明细）'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setYearlyLinkageMode('range')}
+                    className={`px-2.5 py-1 rounded-md transition-colors font-medium border ${
+                      yearlyLinkageMode === 'range'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-300'
+                    }`}
+                  >
+                    全年度区间汇总 ({yearStart}年 ~ {yearEnd}年)
+                  </button>
+                  {selectedYear && (
+                    <button
+                      type="button"
+                      onClick={() => setYearlyLinkageMode('selected')}
+                      className={`px-2.5 py-1 rounded-md transition-colors font-medium border ${
+                        yearlyLinkageMode === 'selected'
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-300'
+                      }`}
+                    >
+                      聚焦单年 ({selectedYear}年)
+                    </button>
+                  )}
+                </div>
+              </div>
 
-          {/* Equipment Status & Availability Alarms for Yearly Dimension */}
-          <DimensionEquipmentAndAlarmsSection
-            site={site}
-            startDate={effectiveYearlyStart}
-            endDate={effectiveYearlyEnd}
-            dimension="yearly"
-            timeRangeLabel={yearlyTimeRangeLabel}
-            workOrders={workOrders}
-            onNavigateTab={onNavigateTab}
-            linkageMode={yearlyLinkageMode}
-            onResetToRange={() => setYearlyLinkageMode('range')}
-            overviewOnly={overviewOnly}
-            onOpenDetailTab={
-              onOpenDetailTab
-                ? () =>
-                    onOpenDetailTab({
-                      dimension: 'yearly',
-                      startDate: effectiveYearlyStart,
-                      endDate: effectiveYearlyEnd,
-                      timeRangeLabel: yearlyTimeRangeLabel
-                    })
-                : undefined
-            }
+              <DimensionEquipmentAndAlarmsSection
+              site={site}
+              startDate={effectiveYearlyStart}
+              endDate={effectiveYearlyEnd}
+              dimension="yearly"
+              timeRangeLabel={yearlyTimeRangeLabel}
+              workOrders={workOrders}
+              onNavigateTab={onNavigateTab}
+              linkageMode={yearlyLinkageMode}
+              onResetToRange={() => setYearlyLinkageMode('range')}
+              overviewOnly={overviewOnly}
+              onOpenDetailTab={
+                onOpenDetailTab
+                  ? () =>
+                      onOpenDetailTab({
+                        dimension: 'yearly',
+                        startDate: effectiveYearlyStart,
+                        endDate: effectiveYearlyEnd,
+                        timeRangeLabel: yearlyTimeRangeLabel
+                      })
+                  : undefined
+              }
           />
         </div>
       )}

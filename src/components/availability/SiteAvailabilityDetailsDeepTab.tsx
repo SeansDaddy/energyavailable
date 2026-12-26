@@ -1,11 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Site, WorkOrder } from '../../types';
 import {
-  generatePacksForCluster,
+  buildEssAsDeviceStatus,
+  buildPackAsDeviceStatus,
+  buildPackScopedAlarms,
+  buildSubArrayAsDeviceStatus,
+  buildTwoSubArrayBmsHierarchy,
+  buildTwoSubArrayPcsHierarchy,
+  EssPackItem,
   getEquipmentAndAlarmsForPeriod,
   PeriodDeviceStatus
 } from '../../utils/equipmentAndAlarmsGenerator';
-import { EquipmentTopology3D } from './EquipmentTopology3D';
+import { EquipmentTopology3D, TwinFocusRequest } from './EquipmentTopology3D';
 import { EquipmentMonitorTree } from './EquipmentMonitorTree';
 import { AvailabilityComboChart } from './AvailabilityComboChart';
 import { FiveMinAvailabilityDotsView } from '../sites/FiveMinAvailabilityDotsView';
@@ -74,7 +80,9 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
       ? snapshots[Math.max(0, snapshots.length - 14)].date
       : '2026-08-16';
 
-  const [scope, setScope] = useState<'site' | 'device'>(initialTarget?.scope || 'site');
+  const [scope, setScope] = useState<'site' | 'subarray' | 'ess' | 'device'>(
+    initialTarget?.scope || 'site'
+  );
   const [dimension, setDimension] = useState<'5min' | 'daily' | 'weekly' | 'monthly' | 'yearly'>(
     initialTarget?.dimension || 'daily'
   );
@@ -87,6 +95,8 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
   const [active5MinDate, setActive5MinDate] = useState<string>(
     propSelectedDate || initialTarget?.startDate?.slice(0, 10) || defaultEndDay
   );
+  const [selectedSubArrayCode, setSelectedSubArrayCode] = useState<string | null>(null);
+  const [selectedEssCode, setSelectedEssCode] = useState<string | null>(null);
   const [selectedDeviceCode, setSelectedDeviceCode] = useState<string | null>(
     initialTarget?.deviceCode || null
   );
@@ -99,6 +109,7 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
   );
   const [siteChartView, setSiteChartView] = useState<'chart' | 'table'>('chart');
   const [relatedTab, setRelatedTab] = useState<'workorders' | 'alarms'>('workorders');
+  const [focusRequest, setFocusRequest] = useState<TwinFocusRequest | null>(null);
 
   // Sync incoming navigation target from Overview tab
   useEffect(() => {
@@ -124,6 +135,8 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
         setTwinDrawerOpen(false);
       }
     }
+    setSelectedSubArrayCode(null);
+    setSelectedEssCode(null);
     setSelectedPackCode(null);
     onClearTarget?.();
   }, [initialTarget, onClearTarget]);
@@ -211,74 +224,24 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
     [devices]
   );
 
-  const pcsList = useMemo<PeriodDeviceStatus[]>(() => {
-    const list = devices.filter(d => d.deviceType === 'PCS_INVERTER');
-    if (list.length > 0) return list;
-    return [
-      {
-        id: 'pcs-1',
-        deviceCode: 'PCS-INV-01A',
-        deviceName: '1.25MW 变流器 A (主)',
-        deviceType: 'PCS_INVERTER',
-        model: 'EN-PCS-1250',
-        isKeyDevice: true,
-        ratedPowerKw: 1250,
-        periodStatus: 'NORMAL',
-        periodStatusLabel: '正常运行',
-        faultCountInPeriod: 0,
-        alarmCountInPeriod: 0,
-        totalInterruptionMinutesInPeriod: 0,
-        ecoOutageMinutesInPeriod: 0,
-        availabilityContribution: 100,
-        latestConditionNotes: '变流器逆变正常',
-        hasImpactedAvailability: false
-      }
-    ];
-  }, [devices]);
+  const bmsRacks = useMemo<PeriodDeviceStatus[]>(
+    () => buildTwoSubArrayBmsHierarchy(site, devices),
+    [site, devices]
+  );
 
-  const bmsRacks = useMemo<PeriodDeviceStatus[]>(() => {
-    const essCode = 'ESS-BOX-01';
-    const essName = `1# 储能预制舱 (${site.capacityMw || 2.5}MW / ${((site.capacityMw || 2.5) * 2).toFixed(1)}MWh)`;
-    const list = devices.filter(d => d.deviceType === 'BMS_CLUSTER');
-    const base: PeriodDeviceStatus[] = list.slice(0, 4).map(c => ({
-      ...c,
-      essCode: c.essCode || essCode,
-      essName: c.essName || essName,
-      packs: c.packs && c.packs.length > 0 ? c.packs : generatePacksForCluster(c, essCode)
-    }));
-    for (let i = base.length + 1; i <= 4; i++) {
-      const pad = String(i).padStart(2, '0');
-      const stub: PeriodDeviceStatus = {
-        id: `bms-${pad}`,
-        deviceCode: `BMS-RACK-${pad}`,
-        deviceName: `${pad}# 电池簇`,
-        deviceType: 'BMS_CLUSTER',
-        model: '280Ah-LFP',
-        isKeyDevice: true,
-        periodStatus: 'NORMAL',
-        periodStatusLabel: '正常运行',
-        faultCountInPeriod: 0,
-        alarmCountInPeriod: 0,
-        totalInterruptionMinutesInPeriod: 0,
-        ecoOutageMinutesInPeriod: 0,
-        availabilityContribution: 100,
-        latestConditionNotes: '单体压差及温升正常',
-        hasImpactedAvailability: false,
-        essCode,
-        essName
-      };
-      stub.packs = generatePacksForCluster(stub, essCode);
-      base.push(stub);
-    }
-    return base;
-  }, [devices, site.capacityMw]);
+  // 2:1 PCS-to-Cluster ratio managed under each Sub-array (8 clusters × 2 = 16 PCS/Sub-array, 32 PCS total)
+  const pcsList = useMemo<PeriodDeviceStatus[]>(
+    () => buildTwoSubArrayPcsHierarchy(site, devices, bmsRacks),
+    [site, devices, bmsRacks]
+  );
 
-  // Active device for right-hand Per-Device Monitor
+  // Active parent device for right-hand Per-Device Monitor
   const activeDevice = useMemo(() => {
     if (selectedDeviceCode) {
       const found =
-        devices.find(d => d.deviceCode === selectedDeviceCode) ||
         bmsRacks.find(d => d.deviceCode === selectedDeviceCode) ||
+        pcsList.find(d => d.deviceCode === selectedDeviceCode) ||
+        devices.find(d => d.deviceCode === selectedDeviceCode) ||
         (selectedDeviceCode === transformer.deviceCode ? transformer : null) ||
         (selectedDeviceCode === ems.deviceCode ? ems : null) ||
         (selectedDeviceCode === hvac.deviceCode ? hvac : null);
@@ -292,6 +255,135 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
     );
   }, [devices, bmsRacks, selectedDeviceCode, pcsList, transformer, ems, hvac]);
 
+  // Resolve selected Sub-array aggregate entity, child ESS summaries & assigned PCS units (2:1)
+  const activeSubArrayMatch = useMemo(() => {
+    if (scope !== 'subarray' || !selectedSubArrayCode) return null;
+    const clusters = bmsRacks.filter(r => (r.subArrayCode || 'ARR-01') === selectedSubArrayCode);
+    if (clusters.length === 0) return null;
+    const pcsUnits = pcsList.filter(p => (p.subArrayCode || 'ARR-01') === selectedSubArrayCode);
+    const subArrayName = clusters[0].subArrayName || selectedSubArrayCode;
+    const essMap = new Map<string, PeriodDeviceStatus[]>();
+    clusters.forEach(c => {
+      const eCode = c.essCode || 'ESS-01-01';
+      if (!essMap.has(eCode)) essMap.set(eCode, []);
+      essMap.get(eCode)!.push(c);
+    });
+    let totalPacks = 0;
+    let faultPacks = 0;
+    let warnPacks = 0;
+    const essSummaries = Array.from(essMap.entries()).map(([essCode, essClusters]) => {
+      const essPcs = pcsUnits.filter(p => p.essCode === essCode);
+      const pList = essClusters.flatMap(c => c.packs || []);
+      const fp = pList.filter(p => p.status === 'FAULT').length;
+      const wp = pList.filter(p => p.status === 'WARNING').length;
+      totalPacks += pList.length;
+      faultPacks += fp;
+      warnPacks += wp;
+      return {
+        essCode,
+        essName: essClusters[0].essName || essCode,
+        clusterCount: essClusters.length,
+        pcsCount: essPcs.length,
+        packCount: pList.length,
+        faultPacks: fp,
+        warnPacks: wp,
+        status: buildEssAsDeviceStatus(
+          essCode,
+          essClusters[0].essName || essCode,
+          selectedSubArrayCode,
+          subArrayName,
+          essClusters,
+          pList.length,
+          fp,
+          wp,
+          essPcs
+        )
+      };
+    });
+    const deviceStatus = buildSubArrayAsDeviceStatus(
+      selectedSubArrayCode,
+      subArrayName,
+      clusters,
+      essSummaries.length,
+      totalPacks,
+      faultPacks,
+      warnPacks,
+      pcsUnits
+    );
+    return {
+      subArrayCode: selectedSubArrayCode,
+      subArrayName,
+      clusters,
+      pcsUnits,
+      essSummaries,
+      totalPacks,
+      faultPacks,
+      warnPacks,
+      deviceStatus
+    };
+  }, [scope, selectedSubArrayCode, bmsRacks, pcsList]);
+
+  // Resolve selected ESS container aggregate entity, child BMS clusters & paired 2:1 PCS units
+  const activeEssMatch = useMemo(() => {
+    if (scope !== 'ess' || !selectedEssCode) return null;
+    const clusters = bmsRacks.filter(r => r.essCode === selectedEssCode);
+    if (clusters.length === 0) return null;
+    const pcsUnits = pcsList.filter(p => p.essCode === selectedEssCode);
+    const subArrayCode = clusters[0].subArrayCode || 'ARR-01';
+    const subArrayName = clusters[0].subArrayName || '1# 子阵';
+    const essName = clusters[0].essName || selectedEssCode;
+    const packs = clusters.flatMap(c => c.packs || []);
+    const faultPacks = packs.filter(p => p.status === 'FAULT').length;
+    const warnPacks = packs.filter(p => p.status === 'WARNING').length;
+    const deviceStatus = buildEssAsDeviceStatus(
+      selectedEssCode,
+      essName,
+      subArrayCode,
+      subArrayName,
+      clusters,
+      packs.length,
+      faultPacks,
+      warnPacks,
+      pcsUnits
+    );
+    return {
+      essCode: selectedEssCode,
+      essName,
+      subArrayCode,
+      subArrayName,
+      clusters,
+      pcsUnits,
+      totalPacks: packs.length,
+      faultPacks,
+      warnPacks,
+      deviceStatus
+    };
+  }, [scope, selectedEssCode, bmsRacks, pcsList]);
+
+  // Resolve selected PACK module & its owning BMS cluster
+  const activePackMatch = useMemo<{ pack: EssPackItem; cluster: PeriodDeviceStatus } | null>(() => {
+    if (scope !== 'device' || !selectedPackCode) return null;
+    for (const rack of bmsRacks) {
+      const pack = rack.packs?.find(p => p.packCode === selectedPackCode);
+      if (pack) {
+        return { pack, cluster: rack };
+      }
+    }
+    return null;
+  }, [scope, bmsRacks, selectedPackCode]);
+
+  const activePackDevice = useMemo<PeriodDeviceStatus | null>(() => {
+    if (!activePackMatch) return null;
+    return buildPackAsDeviceStatus(activePackMatch.pack, activePackMatch.cluster);
+  }, [activePackMatch]);
+
+  // Unified display entity across Sub-array / ESS / PACK / Device
+  const displayDevice =
+    activeSubArrayMatch?.deviceStatus ||
+    activeEssMatch?.deviceStatus ||
+    activePackDevice ||
+    activeDevice;
+
   const activeDeviceAlarms = useMemo(() => {
     if (!activeDevice) return [];
     return alarms.filter(
@@ -301,7 +393,26 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
     );
   }, [alarms, activeDevice]);
 
-  // Associated Work Orders for Whole-Site and Active Device
+  const displayAlarms = useMemo(() => {
+    if (activeSubArrayMatch) {
+      const allNodes = [...activeSubArrayMatch.clusters, ...activeSubArrayMatch.pcsUnits];
+      const codeSet = new Set(allNodes.map(c => c.deviceCode));
+      const nameSet = new Set(allNodes.map(c => c.deviceName));
+      return alarms.filter(a => codeSet.has(a.deviceCode) || nameSet.has(a.deviceName));
+    }
+    if (activeEssMatch) {
+      const allNodes = [...activeEssMatch.clusters, ...activeEssMatch.pcsUnits];
+      const codeSet = new Set(allNodes.map(c => c.deviceCode));
+      const nameSet = new Set(allNodes.map(c => c.deviceName));
+      return alarms.filter(a => codeSet.has(a.deviceCode) || nameSet.has(a.deviceName));
+    }
+    if (activePackMatch) {
+      return buildPackScopedAlarms(activePackMatch.pack, activePackMatch.cluster, alarms);
+    }
+    return activeDeviceAlarms;
+  }, [activeSubArrayMatch, activeEssMatch, activePackMatch, alarms, activeDeviceAlarms]);
+
+  // Associated Work Orders for Whole-Site and Active Sub-array / ESS / Device / PACK
   const siteWorkOrders = useMemo(() => {
     return workOrders.filter(
       wo => wo.siteId === site.id || wo.siteName === site.name
@@ -331,6 +442,58 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
       return keywords.some(kw => haystack.includes(kw.toUpperCase()));
     });
   }, [siteWorkOrders, activeDevice, activeDeviceAlarms]);
+
+  const displayWorkOrders = useMemo(() => {
+    if (activeSubArrayMatch || activeEssMatch) {
+      const target = activeSubArrayMatch || activeEssMatch!;
+      const linkedNos = new Set(
+        displayAlarms
+          .map(a => a.relatedWorkOrderNo)
+          .filter((v): v is string => Boolean(v))
+      );
+      const codeKeys = target.clusters.map(c => c.deviceCode.toUpperCase());
+      const hasAnyFaultOrWarn = target.faultPacks > 0 || target.warnPacks > 0 || displayAlarms.length > 0;
+      if (!hasAnyFaultOrWarn) return [];
+      return siteWorkOrders.filter(wo => {
+        if (linkedNos.has(wo.orderNo)) return true;
+        const haystack = `${wo.title} ${wo.description} ${wo.faultCategory}`.toUpperCase();
+        if (codeKeys.some(k => haystack.includes(k))) return true;
+        if (
+          activeEssMatch &&
+          haystack.includes(activeEssMatch.essCode.toUpperCase())
+        ) {
+          return true;
+        }
+        if (
+          activeSubArrayMatch &&
+          haystack.includes(activeSubArrayMatch.subArrayCode.toUpperCase())
+        ) {
+          return true;
+        }
+        return ['BMS', '电池', '簇', 'PACK', '模组'].some(kw => haystack.includes(kw));
+      });
+    }
+    if (activePackMatch) {
+      const { pack } = activePackMatch;
+      if (pack.status === 'NORMAL' || pack.status === 'MAINTENANCE') {
+        return [];
+      }
+      const linkedNos = new Set(
+        displayAlarms
+          .map(a => a.relatedWorkOrderNo)
+          .filter((v): v is string => Boolean(v))
+      );
+      return siteWorkOrders.filter(wo => {
+        if (linkedNos.has(wo.orderNo)) return true;
+        const haystack = `${wo.title} ${wo.description} ${wo.faultCategory}`.toUpperCase();
+        if (haystack.includes(pack.packCode.toUpperCase())) return true;
+        return ['PACK', '模组', '压差', '电芯', '温升', 'BMS'].some(kw =>
+          haystack.includes(kw)
+        );
+      });
+    }
+    return activeDeviceWorkOrders;
+  }, [activeSubArrayMatch, activeEssMatch, activePackMatch, displayAlarms, siteWorkOrders, activeDeviceWorkOrders]);
 
   // Period daily snapshots for Whole-Site Availability Detail chart & table
   const periodSnapshots = useMemo(() => {
@@ -389,12 +552,34 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
 
   const handleSelectSite = () => {
     setScope('site');
+    setSelectedSubArrayCode(null);
+    setSelectedEssCode(null);
     setSelectedDeviceCode(null);
     setSelectedPackCode(null);
     setTwinDrawerOpen(false);
   };
 
+  const handleSelectSubArray = (subArrayCode: string) => {
+    setScope('subarray');
+    setSelectedSubArrayCode(subArrayCode);
+    setSelectedEssCode(null);
+    setSelectedDeviceCode(null);
+    setSelectedPackCode(null);
+    setFocusRequest({ type: 'subarray', code: subArrayCode, ts: Date.now() });
+  };
+
+  const handleSelectEss = (essCode: string) => {
+    setScope('ess');
+    setSelectedEssCode(essCode);
+    setSelectedSubArrayCode(null);
+    setSelectedDeviceCode(null);
+    setSelectedPackCode(null);
+    setFocusRequest({ type: 'ess', code: essCode, ts: Date.now() });
+  };
+
   const handleSelectDevice = (code: string) => {
+    setSelectedSubArrayCode(null);
+    setSelectedEssCode(null);
     setSelectedDeviceCode(code);
     setSelectedPackCode(null);
     setScope('device');
@@ -404,16 +589,28 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
   };
 
   const handleSelectPack = (clusterCode: string, packCode: string) => {
+    setSelectedSubArrayCode(null);
+    setSelectedEssCode(null);
     setSelectedDeviceCode(clusterCode);
-    setSelectedPackCode(prev => (prev === packCode ? null : packCode));
+    setSelectedPackCode(prev => (prev === packCode && twinDrawerOpen ? null : packCode));
     setScope('device');
     if (browseMode === '3d') {
       setTwinDrawerOpen(true);
     }
   };
 
+  const handleFocusEss = (essCode: string) => {
+    setFocusRequest({ type: 'ess', code: essCode, ts: Date.now() });
+  };
+
+  const handleFocusSubArray = (subArrayCode: string) => {
+    setFocusRequest({ type: 'subarray', code: subArrayCode, ts: Date.now() });
+  };
+
   const handleCloseTwinDrawer = () => {
     setTwinDrawerOpen(false);
+    setSelectedSubArrayCode(null);
+    setSelectedEssCode(null);
     setSelectedDeviceCode(null);
     setSelectedPackCode(null);
     setScope('site');
@@ -780,218 +977,7 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
       {/* ========================================================================= */}
       {browseMode === '3d' && (
         <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="p-1.5 rounded-lg bg-teal-50 text-teal-700 border border-teal-200">
-                  <Box className="w-4 h-4" />
-                </span>
-                <h3 className="text-sm font-bold text-slate-900">
-                  3D 数字孪生工况联动
-                </h3>
-                <span className="font-mono text-[11px] bg-slate-100 border border-slate-200 px-2 py-0.5 rounded text-slate-700 font-semibold">
-                  {timeRangeLabel}
-                </span>
-                <span className="text-[11px] text-slate-500">
-                  点击 3D 设备或 ESS-BOX-01 抽屉，右侧浮窗展示可用度曲线与数据
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {(
-                  [
-                    { id: 'ALL', label: `全部 (${devices.length})` },
-                    { id: 'NORMAL', label: `正常 (${stats.normalDevices})` },
-                    { id: 'WARNING', label: `预警 (${stats.warningDevices})` },
-                    { id: 'FAULT', label: `故障 (${stats.faultDevices})` },
-                    ...(stats.ecoDevices > 0
-                      ? [{ id: 'ECO_STANDBY', label: `ECO (${stats.ecoDevices})` }]
-                      : []),
-                    ...(stats.maintenanceDevices > 0
-                      ? [{ id: 'MAINTENANCE', label: `检修 (${stats.maintenanceDevices})` }]
-                      : [])
-                  ] as { id: string; label: string }[]
-                ).map(f => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setStatusFilter(statusFilter === f.id ? 'ALL' : f.id)}
-                    className={`px-2 py-1 rounded text-[11px] font-medium cursor-pointer transition-colors ${
-                      statusFilter === f.id
-                        ? f.id === 'FAULT'
-                          ? 'bg-red-600 text-white font-bold'
-                          : f.id === 'WARNING'
-                          ? 'bg-amber-600 text-white font-bold'
-                          : f.id === 'NORMAL'
-                          ? 'bg-emerald-600 text-white font-bold'
-                          : f.id === 'ECO_STANDBY'
-                          ? 'bg-cyan-600 text-white font-bold'
-                          : 'bg-slate-800 text-white font-bold'
-                        : 'bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-
-                {selectedDeviceCode && (
-                  <button
-                    type="button"
-                    onClick={handleCloseTwinDrawer}
-                    className="px-2 py-1 rounded text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 cursor-pointer"
-                  >
-                    收起浮窗并复位
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* 3D Viewport + Floating Right-Side Drawer Overlay (No backdrop-blur over WebGL) */}
-            <div className="relative">
-              <EquipmentTopology3D
-                site={site}
-                transformer={transformer}
-                ems={ems}
-                hvac={hvac}
-                pcsList={pcsList}
-                bmsRacks={bmsRacks}
-                statusFilter={statusFilter}
-                inspectedCode={selectedDeviceCode}
-                onSelectDevice={handleSelectDevice}
-                selectedPackCode={selectedPackCode}
-                onSelectPack={handleSelectPack}
-              />
-
-              {twinDrawerOpen && activeDevice && (
-                <aside
-                  aria-label="设备可用度曲线与数据浮窗"
-                  className="absolute top-3 right-3 bottom-3 w-[calc(100%-24px)] sm:w-[440px] lg:w-[500px] z-30 bg-white border border-slate-200 rounded-xl shadow-xl flex flex-col overflow-hidden"
-                >
-                  {/* Solid Drawer Header */}
-                  <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-start justify-between gap-2 shrink-0">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-mono text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
-                          {activeDevice.deviceCode}
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
-                            activeDevice.periodStatus === 'FAULT'
-                              ? 'bg-red-100 text-red-700 border border-red-200'
-                              : activeDevice.periodStatus === 'WARNING'
-                              ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                              : activeDevice.periodStatus === 'ECO_STANDBY'
-                              ? 'bg-cyan-100 text-cyan-800 border border-cyan-300'
-                              : 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                          }`}
-                        >
-                          {activeDevice.periodStatusLabel}
-                        </span>
-                        {selectedPackCode && (
-                          <span className="font-mono text-[10px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded">
-                            聚焦模组: {selectedPackCode}
-                          </span>
-                        )}
-                      </div>
-                      <h4 className="text-sm font-bold text-slate-900 truncate">
-                        {activeDevice.deviceName}
-                      </h4>
-                      <div className="text-[11px] text-slate-500">
-                        {DEVICE_TYPE_LABEL[activeDevice.deviceType] || '储能设备'} · 型号{' '}
-                        <span className="font-mono">{activeDevice.model}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleDrilldownAlarms(activeDevice.deviceCode)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
-                      >
-                        <Sparkles className="w-3 h-3" />
-                        <span>下钻中断告警</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCloseTwinDrawer}
-                        aria-label="关闭设备详情浮窗"
-                        className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200 cursor-pointer transition-colors"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Scrollable Drawer Body */}
-                  <div className="flex-1 overflow-y-auto p-4 space-y-4">
-                    <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-                      {activeDevice.latestConditionNotes}
-                    </p>
-
-                    {/* 4 Compact Device KPIs */}
-                    <div className="grid grid-cols-2 gap-2.5 text-xs">
-                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                        <div className="text-[11px] text-slate-500">可用贡献率</div>
-                        <div
-                          className={`text-lg font-black font-mono tabular-nums mt-0.5 ${
-                            activeDevice.availabilityContribution < 99.5
-                              ? 'text-red-600'
-                              : 'text-emerald-600'
-                          }`}
-                        >
-                          {activeDevice.availabilityContribution}%
-                        </div>
-                      </div>
-                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                        <div className="text-[11px] text-slate-500">SLA 考核停机</div>
-                        <div className="text-lg font-black font-mono tabular-nums text-slate-900 mt-0.5">
-                          {activeDevice.totalInterruptionMinutesInPeriod}{' '}
-                          <span className="text-[11px] font-sans font-normal text-slate-500">min</span>
-                        </div>
-                      </div>
-                      <div className="p-2.5 rounded-lg bg-cyan-50/60 border border-cyan-200">
-                        <div className="text-[11px] text-cyan-800">ECO 外因停机</div>
-                        <div className="text-lg font-black font-mono tabular-nums text-cyan-800 mt-0.5">
-                          {activeDevice.ecoOutageMinutesInPeriod || 0}{' '}
-                          <span className="text-[11px] font-sans font-normal text-cyan-700">min</span>
-                        </div>
-                      </div>
-                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                        <div className="text-[11px] text-slate-500">关联可用度告警</div>
-                        <div className="text-lg font-black font-mono tabular-nums text-amber-700 mt-0.5">
-                          {activeDevice.alarmCountInPeriod}{' '}
-                          <span className="text-[11px] font-sans font-normal text-slate-500">条</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Compact Availability Curve & Data Table */}
-                    <div className="pt-3 border-t border-slate-200">
-                      <DeviceFiveMinDotsPanel
-                        site={site}
-                        device={activeDevice}
-                        alarms={alarms}
-                        workOrders={workOrders}
-                        targetDate={targetDateForDots}
-                        availableDates={availableDates}
-                        onDrilldownToCausalChain={handleDrilldownAlarms}
-                        compact
-                      />
-                    </div>
-
-                    {/* Associated Work Orders / Alarms (Default: Work Orders) */}
-                    {renderRelatedPanel(activeDeviceAlarms, activeDeviceWorkOrders, {
-                      deviceCode: activeDevice.deviceCode,
-                      compact: true,
-                      titlePrefix: '关联'
-                    })}
-                  </div>
-                </aside>
-              )}
-            </div>
-          </div>
-
-          {/* 4 Whole-Site KPIs below 3D stage for persistent site context */}
+          {/* 4 Whole-Site KPIs above 3D stage */}
           <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
               <div className="text-[11px] text-slate-500 font-medium flex items-center justify-between">
@@ -1069,6 +1055,311 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
                 )}
                 <span>告警共 {stats.totalAlarms} 条</span>
               </div>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="p-1.5 rounded-lg bg-teal-50 text-teal-700 border border-teal-200">
+                  <Box className="w-4 h-4" />
+                </span>
+                <h3 className="text-sm font-bold text-slate-900">
+                  3D 数字孪生工况联动
+                </h3>
+                <span className="font-mono text-[11px] bg-slate-100 border border-slate-200 px-2 py-0.5 rounded text-slate-700 font-semibold">
+                  {timeRangeLabel}
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  2 个子阵 · 8 个储能舱 (ESS) · 每舱 2 簇 × 8 PACK · PCS 与簇 2:1 配比（共 32 台，归属各子阵管理）
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {(
+                  [
+                    { id: 'ALL', label: `全部 (${devices.length})` },
+                    { id: 'NORMAL', label: `正常 (${stats.normalDevices})` },
+                    { id: 'WARNING', label: `预警 (${stats.warningDevices})` },
+                    { id: 'FAULT', label: `故障 (${stats.faultDevices})` },
+                    ...(stats.ecoDevices > 0
+                      ? [{ id: 'ECO_STANDBY', label: `ECO (${stats.ecoDevices})` }]
+                      : []),
+                    ...(stats.maintenanceDevices > 0
+                      ? [{ id: 'MAINTENANCE', label: `检修 (${stats.maintenanceDevices})` }]
+                      : [])
+                  ] as { id: string; label: string }[]
+                ).map(f => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setStatusFilter(statusFilter === f.id ? 'ALL' : f.id)}
+                    className={`px-2 py-1 rounded text-[11px] font-medium cursor-pointer transition-colors ${
+                      statusFilter === f.id
+                        ? f.id === 'FAULT'
+                          ? 'bg-red-600 text-white font-bold'
+                          : f.id === 'WARNING'
+                          ? 'bg-amber-600 text-white font-bold'
+                          : f.id === 'NORMAL'
+                          ? 'bg-emerald-600 text-white font-bold'
+                          : f.id === 'ECO_STANDBY'
+                          ? 'bg-cyan-600 text-white font-bold'
+                          : 'bg-slate-800 text-white font-bold'
+                        : 'bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+
+                {selectedDeviceCode && (
+                  <button
+                    type="button"
+                    onClick={handleCloseTwinDrawer}
+                    className="px-2 py-1 rounded text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 cursor-pointer"
+                  >
+                    收起浮窗并复位
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 3D Viewport + Floating Right-Side Drawer Overlay (No backdrop-blur over WebGL) */}
+            <div className="relative">
+              <EquipmentTopology3D
+                site={site}
+                transformer={transformer}
+                ems={ems}
+                hvac={hvac}
+                pcsList={pcsList}
+                bmsRacks={bmsRacks}
+                statusFilter={statusFilter}
+                inspectedCode={selectedDeviceCode}
+                onSelectDevice={handleSelectDevice}
+                selectedPackCode={selectedPackCode}
+                onSelectPack={handleSelectPack}
+                focusRequest={focusRequest}
+              />
+
+              {twinDrawerOpen && displayDevice && (
+                <aside
+                  aria-label="设备可用度曲线与数据浮窗"
+                  className="absolute top-3 right-3 bottom-3 w-[calc(100%-24px)] sm:w-[440px] lg:w-[500px] z-30 bg-white border border-slate-200 rounded-xl shadow-xl flex flex-col overflow-hidden"
+                >
+                  {/* Solid Drawer Header */}
+                  <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-start justify-between gap-2 shrink-0">
+                    <div className="min-w-0 space-y-1">
+                      {activePackMatch && (
+                        <div className="flex items-center gap-1.5 flex-wrap text-[10px] text-slate-500">
+                          <span className="font-medium text-slate-600">
+                            {activePackMatch.cluster.subArrayName || activePackMatch.cluster.subArrayCode}
+                          </span>
+                          <span>·</span>
+                          <span className="font-mono text-slate-600">
+                            {activePackMatch.cluster.essCode}
+                          </span>
+                          <span>·</span>
+                          <span className="font-mono text-slate-600">
+                            {activePackMatch.cluster.deviceCode}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedPackCode(null)}
+                            className="ml-1 px-1.5 py-0.5 rounded bg-white border border-slate-300 text-blue-700 font-semibold hover:bg-blue-50 cursor-pointer"
+                          >
+                            返回所属电池簇
+                          </button>
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`font-mono text-[11px] font-bold px-1.5 py-0.5 rounded border ${
+                            activePackMatch
+                              ? 'text-teal-800 bg-teal-50 border-teal-200'
+                              : 'text-blue-700 bg-blue-50 border-blue-200'
+                          }`}
+                        >
+                          {displayDevice.deviceCode}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-bold ${
+                            displayDevice.periodStatus === 'FAULT'
+                              ? 'bg-red-100 text-red-700 border border-red-200'
+                              : displayDevice.periodStatus === 'WARNING'
+                              ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                              : displayDevice.periodStatus === 'ECO_STANDBY'
+                              ? 'bg-cyan-100 text-cyan-800 border border-cyan-300'
+                              : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                          }`}
+                        >
+                          {displayDevice.periodStatusLabel}
+                        </span>
+                        {activePackMatch && (
+                          <span className="text-[10px] font-bold text-teal-700 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded">
+                            PACK 电池包
+                          </span>
+                        )}
+                      </div>
+                      <h4 className="text-sm font-bold text-slate-900 truncate">
+                        {displayDevice.deviceName}
+                      </h4>
+                      <div className="text-[11px] text-slate-500">
+                        {activePackMatch
+                          ? `PACK 电池模组 · 电芯 ${activePackMatch.pack.cellSpec} · 型号 `
+                          : `${DEVICE_TYPE_LABEL[displayDevice.deviceType] || '储能设备'} · 型号 `}
+                        <span className="font-mono">{displayDevice.model}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDrilldownAlarms(
+                            activePackMatch
+                              ? activePackMatch.cluster.deviceCode
+                              : displayDevice.deviceCode
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>下钻中断告警</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCloseTwinDrawer}
+                        aria-label="关闭设备详情浮窗"
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200 cursor-pointer transition-colors"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Scrollable Drawer Body */}
+                  <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                    <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                      {displayDevice.latestConditionNotes}
+                    </p>
+
+                    {/* PACK Electrical & Thermal Telemetry Strip */}
+                    {activePackMatch && (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                        <div className="p-2 rounded-lg bg-teal-50/60 border border-teal-200">
+                          <div className="text-[10px] text-teal-800">模组电压</div>
+                          <div className="text-sm font-black font-mono tabular-nums text-slate-900 mt-0.5">
+                            {activePackMatch.pack.voltageV.toFixed(1)}{' '}
+                            <span className="text-[10px] font-normal text-slate-500">V</span>
+                          </div>
+                        </div>
+                        <div className="p-2 rounded-lg bg-teal-50/60 border border-teal-200">
+                          <div className="text-[10px] text-teal-800">电芯温区</div>
+                          <div
+                            className={`text-sm font-black font-mono tabular-nums mt-0.5 ${
+                              activePackMatch.pack.maxTempC >= 42
+                                ? 'text-red-600'
+                                : activePackMatch.pack.maxTempC >= 36
+                                ? 'text-amber-600'
+                                : 'text-slate-900'
+                            }`}
+                          >
+                            {activePackMatch.pack.minTempC}~{activePackMatch.pack.maxTempC}
+                            <span className="text-[10px] font-normal text-slate-500">°C</span>
+                          </div>
+                        </div>
+                        <div className="p-2 rounded-lg bg-teal-50/60 border border-teal-200">
+                          <div className="text-[10px] text-teal-800">单体压差 ΔV</div>
+                          <div
+                            className={`text-sm font-black font-mono tabular-nums mt-0.5 ${
+                              activePackMatch.pack.deltaMv >= 80
+                                ? 'text-red-600'
+                                : activePackMatch.pack.deltaMv >= 40
+                                ? 'text-amber-600'
+                                : 'text-slate-900'
+                            }`}
+                          >
+                            {activePackMatch.pack.deltaMv}{' '}
+                            <span className="text-[10px] font-normal text-slate-500">mV</span>
+                          </div>
+                        </div>
+                        <div className="p-2 rounded-lg bg-teal-50/60 border border-teal-200">
+                          <div className="text-[10px] text-teal-800">SOC / SOH</div>
+                          <div className="text-sm font-black font-mono tabular-nums text-slate-900 mt-0.5">
+                            {activePackMatch.pack.socPct}% / {activePackMatch.pack.sohPct}%
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 4 Compact Device / PACK KPIs */}
+                    <div className="grid grid-cols-2 gap-2.5 text-xs">
+                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                        <div className="text-[11px] text-slate-500">
+                          {activePackMatch ? '模组可用率' : '可用贡献率'}
+                        </div>
+                        <div
+                          className={`text-lg font-black font-mono tabular-nums mt-0.5 ${
+                            displayDevice.availabilityContribution < 99.5
+                              ? 'text-red-600'
+                              : 'text-emerald-600'
+                          }`}
+                        >
+                          {displayDevice.availabilityContribution}%
+                        </div>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                        <div className="text-[11px] text-slate-500">
+                          {activePackMatch ? '模组考核停机' : 'SLA 考核停机'}
+                        </div>
+                        <div className="text-lg font-black font-mono tabular-nums text-slate-900 mt-0.5">
+                          {displayDevice.totalInterruptionMinutesInPeriod}{' '}
+                          <span className="text-[11px] font-sans font-normal text-slate-500">min</span>
+                        </div>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-cyan-50/60 border border-cyan-200">
+                        <div className="text-[11px] text-cyan-800">ECO 外因停机</div>
+                        <div className="text-lg font-black font-mono tabular-nums text-cyan-800 mt-0.5">
+                          {displayDevice.ecoOutageMinutesInPeriod || 0}{' '}
+                          <span className="text-[11px] font-sans font-normal text-cyan-700">min</span>
+                        </div>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                        <div className="text-[11px] text-slate-500">
+                          {activePackMatch ? '模组关联告警' : '关联可用度告警'}
+                        </div>
+                        <div className="text-lg font-black font-mono tabular-nums text-amber-700 mt-0.5">
+                          {displayDevice.alarmCountInPeriod}{' '}
+                          <span className="text-[11px] font-sans font-normal text-slate-500">条</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Compact Availability Curve & Data Table */}
+                    <div className="pt-3 border-t border-slate-200">
+                      <DeviceFiveMinDotsPanel
+                        site={site}
+                        device={displayDevice}
+                        alarms={displayAlarms}
+                        workOrders={workOrders}
+                        targetDate={targetDateForDots}
+                        availableDates={availableDates}
+                        onDrilldownToCausalChain={handleDrilldownAlarms}
+                        compact
+                      />
+                    </div>
+
+                    {/* Associated Work Orders / Alarms (Default: Work Orders) */}
+                    {renderRelatedPanel(displayAlarms, displayWorkOrders, {
+                      deviceCode: activePackMatch
+                        ? activePackMatch.cluster.deviceCode
+                        : displayDevice.deviceCode,
+                      compact: true,
+                      titlePrefix: activePackMatch ? '模组关联' : '关联'
+                    })}
+                  </div>
+                </aside>
+              )}
             </div>
           </div>
         </div>
@@ -1159,6 +1450,7 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
                 onSelectDevice={handleSelectDevice}
                 selectedPackCode={selectedPackCode}
                 onSelectPack={handleSelectPack}
+                focusRequest={focusRequest}
               />
             </div>
           )}
@@ -1176,11 +1468,17 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
           bmsRacks={bmsRacks}
           hvac={hvac}
           selectedScope={scope}
+          selectedSubArrayCode={selectedSubArrayCode}
+          selectedEssCode={selectedEssCode}
           selectedDeviceCode={selectedDeviceCode}
           selectedPackCode={selectedPackCode}
           onSelectSite={handleSelectSite}
+          onSelectSubArray={handleSelectSubArray}
+          onSelectEss={handleSelectEss}
           onSelectDevice={handleSelectDevice}
           onSelectPack={handleSelectPack}
+          onFocusEss={handleFocusEss}
+          onFocusSubArray={handleFocusSubArray}
           wholeSiteAvailability={wholeSiteMetrics.avgAvail}
           slaThreshold={site.slaThreshold}
         />
@@ -1459,43 +1757,160 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
               })}
             </>
           ) : (
-            activeDevice && (
-              /* Selected Device Curves & Details */
+            displayDevice && (
+              /* Selected Sub-array / ESS / Device / PACK Curves & Details */
               <div className="bg-white border border-blue-200 rounded-xl p-5 shadow-xs space-y-5">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-100">
-                  <div>
+                  <div className="space-y-1">
+                    {activeSubArrayMatch && (
+                      <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
+                        <span className="font-medium text-slate-600">{site.name}</span>
+                        <span>·</span>
+                        <span className="font-mono text-slate-700">
+                          {activeSubArrayMatch.subArrayCode}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleSelectSite}
+                          className="ml-1 px-2 py-0.5 rounded bg-white border border-slate-300 text-blue-700 font-semibold hover:bg-blue-50 cursor-pointer"
+                        >
+                          返回整站视图
+                        </button>
+                      </div>
+                    )}
+                    {activeEssMatch && (
+                      <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
+                        <span className="font-medium text-slate-600">
+                          {activeEssMatch.subArrayName}
+                        </span>
+                        <span>·</span>
+                        <span className="font-mono text-slate-700">
+                          {activeEssMatch.essCode}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSubArray(activeEssMatch.subArrayCode)}
+                          className="ml-1 px-2 py-0.5 rounded bg-white border border-slate-300 text-blue-700 font-semibold hover:bg-blue-50 cursor-pointer"
+                        >
+                          返回所属子阵
+                        </button>
+                      </div>
+                    )}
+                    {activePackMatch && (
+                      <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
+                        <span className="font-medium text-slate-600">
+                          {activePackMatch.cluster.subArrayName || activePackMatch.cluster.subArrayCode}
+                        </span>
+                        <span>·</span>
+                        <span className="font-mono text-slate-600">
+                          {activePackMatch.cluster.essCode}
+                        </span>
+                        <span>·</span>
+                        <span className="font-mono text-slate-600">
+                          {activePackMatch.cluster.deviceCode}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedPackCode(null)}
+                          className="ml-1 px-2 py-0.5 rounded bg-white border border-slate-300 text-blue-700 font-semibold hover:bg-blue-50 cursor-pointer"
+                        >
+                          返回所属电池簇
+                        </button>
+                      </div>
+                    )}
+                    {!activeSubArrayMatch &&
+                      !activeEssMatch &&
+                      !activePackMatch &&
+                      displayDevice.deviceType === 'PCS_INVERTER' &&
+                      displayDevice.subArrayCode && (
+                        <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
+                          <span className="font-medium text-slate-600">
+                            {displayDevice.subArrayName || displayDevice.subArrayCode}
+                          </span>
+                          {displayDevice.essCode && (
+                            <>
+                              <span>·</span>
+                              <span className="font-mono text-slate-600">
+                                {displayDevice.essCode}
+                              </span>
+                            </>
+                          )}
+                          {displayDevice.pairedClusterCode && (
+                            <>
+                              <span>· 配对簇</span>
+                              <button
+                                type="button"
+                                onClick={() => handleSelectDevice(displayDevice.pairedClusterCode!)}
+                                className="font-mono text-teal-700 hover:underline cursor-pointer"
+                              >
+                                {displayDevice.pairedClusterCode}
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleSelectSubArray(displayDevice.subArrayCode!)}
+                            className="ml-1 px-2 py-0.5 rounded bg-white border border-slate-300 text-blue-700 font-semibold hover:bg-blue-50 cursor-pointer"
+                          >
+                            返回所属子阵
+                          </button>
+                        </div>
+                      )}
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
-                        {activeDevice.deviceCode}
+                      <span
+                        className={`font-mono text-xs font-bold px-2 py-0.5 rounded border ${
+                          activePackMatch || activeEssMatch
+                            ? 'text-teal-800 bg-teal-50 border-teal-200'
+                            : activeSubArrayMatch
+                            ? 'text-indigo-800 bg-indigo-50 border-indigo-200'
+                            : 'text-blue-700 bg-blue-50 border-blue-200'
+                        }`}
+                      >
+                        {displayDevice.deviceCode}
                       </span>
                       <h4 className="text-base font-bold text-slate-900">
-                        {activeDevice.deviceName}
+                        {displayDevice.deviceName}
                       </h4>
                       <span
                         className={`px-2 py-0.5 rounded text-xs font-bold ${
-                          activeDevice.periodStatus === 'FAULT'
+                          displayDevice.periodStatus === 'FAULT'
                             ? 'bg-red-100 text-red-700 border border-red-200'
-                            : activeDevice.periodStatus === 'WARNING'
+                            : displayDevice.periodStatus === 'WARNING'
                             ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                            : activeDevice.periodStatus === 'ECO_STANDBY'
+                            : displayDevice.periodStatus === 'ECO_STANDBY'
                             ? 'bg-cyan-100 text-cyan-800 border border-cyan-300'
-                            : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                            : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                         }`}
                       >
-                        {activeDevice.periodStatusLabel}
+                        {displayDevice.periodStatusLabel}
                       </span>
-                      {selectedPackCode && (
-                        <span className="font-mono text-[11px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">
-                          聚焦模组: {selectedPackCode}
+                      {activeSubArrayMatch && (
+                        <span className="text-[11px] font-bold text-indigo-800 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
+                          子阵汇总
+                        </span>
+                      )}
+                      {activeEssMatch && (
+                        <span className="text-[11px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">
+                          ESS 储能舱
+                        </span>
+                      )}
+                      {activePackMatch && (
+                        <span className="text-[11px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">
+                          PACK 电池包
                         </span>
                       )}
                       <span className="text-[11px] text-slate-500">
-                        {DEVICE_TYPE_LABEL[activeDevice.deviceType] || '储能设备'} · 型号{' '}
-                        <span className="font-mono">{activeDevice.model}</span>
+                        {activeSubArrayMatch
+                          ? `下辖 ${activeSubArrayMatch.essSummaries.length} 储能舱 · ${activeSubArrayMatch.clusters.length} 簇 · ${activeSubArrayMatch.pcsUnits.length} PCS (2:1) · ${activeSubArrayMatch.totalPacks} PACK`
+                          : activeEssMatch
+                          ? `内含 ${activeEssMatch.clusters.length} 簇 · ${activeEssMatch.pcsUnits.length} PCS (2:1) · ${activeEssMatch.totalPacks} PACK · 所属 ${activeEssMatch.subArrayName}`
+                          : activePackMatch
+                          ? `PACK 电池模组 · 电芯 ${activePackMatch.pack.cellSpec} · 型号 ${displayDevice.model}`
+                          : `${DEVICE_TYPE_LABEL[displayDevice.deviceType] || '储能设备'} · 型号 ${displayDevice.model}`}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-600 mt-1.5">
-                      {activeDevice.latestConditionNotes}
+                    <p className="text-xs text-slate-600 mt-1">
+                      {displayDevice.latestConditionNotes}
                     </p>
                   </div>
 
@@ -1512,7 +1927,19 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
                     )}
                     <button
                       type="button"
-                      onClick={() => handleDrilldownAlarms(activeDevice.deviceCode)}
+                      onClick={() =>
+                        handleDrilldownAlarms(
+                          activeSubArrayMatch
+                            ? activeSubArrayMatch.clusters.find(c => c.periodStatus === 'FAULT')?.deviceCode ||
+                              activeSubArrayMatch.clusters[0]?.deviceCode
+                            : activeEssMatch
+                            ? activeEssMatch.clusters.find(c => c.periodStatus === 'FAULT')?.deviceCode ||
+                              activeEssMatch.clusters[0]?.deviceCode
+                            : activePackMatch
+                            ? activePackMatch.cluster.deviceCode
+                            : displayDevice.deviceCode
+                        )
+                      }
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer shadow-2xs"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
@@ -1522,49 +1949,422 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
                   </div>
                 </div>
 
-                {/* 4 Device KPIs */}
+                {/* Sub-array Composition Strip */}
+                {activeSubArrayMatch && (
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 rounded-lg bg-indigo-50/50 border border-indigo-200">
+                      <div className="text-[11px] text-indigo-800">包含储能舱 (ESS)</div>
+                      <div className="text-lg font-black font-mono tabular-nums text-slate-900 mt-0.5">
+                        {activeSubArrayMatch.essSummaries.length}{' '}
+                        <span className="text-xs font-sans font-normal text-slate-500">舱</span>
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-indigo-50/50 border border-indigo-200">
+                      <div className="text-[11px] text-indigo-800">PCS 变流器 (与簇 2:1)</div>
+                      <div className="text-lg font-black font-mono tabular-nums text-slate-900 mt-0.5">
+                        {activeSubArrayMatch.pcsUnits.length}{' '}
+                        <span className="text-xs font-sans font-normal text-slate-500">
+                          台 / {activeSubArrayMatch.clusters.length} 簇
+                        </span>
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-indigo-50/50 border border-indigo-200">
+                      <div className="text-[11px] text-indigo-800">电池包总数 (PACK)</div>
+                      <div className="text-lg font-black font-mono tabular-nums text-slate-900 mt-0.5">
+                        {activeSubArrayMatch.totalPacks}{' '}
+                        <span className="text-xs font-sans font-normal text-slate-500">个</span>
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-indigo-50/50 border border-indigo-200">
+                      <div className="text-[11px] text-indigo-800">异常模组分布</div>
+                      <div className="text-sm font-bold text-slate-900 mt-1 flex items-center gap-2">
+                        {activeSubArrayMatch.faultPacks > 0 && (
+                          <span className="text-red-600 font-mono">
+                            {activeSubArrayMatch.faultPacks} 故障
+                          </span>
+                        )}
+                        {activeSubArrayMatch.warnPacks > 0 && (
+                          <span className="text-amber-600 font-mono">
+                            {activeSubArrayMatch.warnPacks} 预警
+                          </span>
+                        )}
+                        {activeSubArrayMatch.faultPacks === 0 && activeSubArrayMatch.warnPacks === 0 && (
+                          <span className="text-emerald-700">全部正常</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ESS Composition Strip */}
+                {activeEssMatch && (
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 rounded-lg bg-teal-50/60 border border-teal-200">
+                      <div className="text-[11px] text-teal-800">舱内电池簇</div>
+                      <div className="text-lg font-black font-mono tabular-nums text-slate-900 mt-0.5">
+                        {activeEssMatch.clusters.length}{' '}
+                        <span className="text-xs font-sans font-normal text-slate-500">簇</span>
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-teal-50/60 border border-teal-200">
+                      <div className="text-[11px] text-teal-800">配对 PCS (2:1)</div>
+                      <div className="text-lg font-black font-mono tabular-nums text-slate-900 mt-0.5">
+                        {activeEssMatch.pcsUnits.length}{' '}
+                        <span className="text-xs font-sans font-normal text-slate-500">台</span>
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-teal-50/60 border border-teal-200">
+                      <div className="text-[11px] text-teal-800">电池包总数 (PACK)</div>
+                      <div className="text-lg font-black font-mono tabular-nums text-slate-900 mt-0.5">
+                        {activeEssMatch.totalPacks}{' '}
+                        <span className="text-xs font-sans font-normal text-slate-500">个</span>
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-teal-50/60 border border-teal-200">
+                      <div className="text-[11px] text-teal-800">异常模组分布</div>
+                      <div className="text-sm font-bold text-slate-900 mt-1 flex items-center gap-2">
+                        {activeEssMatch.faultPacks > 0 && (
+                          <span className="text-red-600 font-mono">
+                            {activeEssMatch.faultPacks} 故障
+                          </span>
+                        )}
+                        {activeEssMatch.warnPacks > 0 && (
+                          <span className="text-amber-600 font-mono">
+                            {activeEssMatch.warnPacks} 预警
+                          </span>
+                        )}
+                        {activeEssMatch.faultPacks === 0 && activeEssMatch.warnPacks === 0 && (
+                          <span className="text-emerald-700">全部正常</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* PACK Electrical & Thermal Telemetry Strip */}
+                {activePackMatch && (
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 rounded-lg bg-teal-50/60 border border-teal-200">
+                      <div className="text-[11px] text-teal-800">模组电压</div>
+                      <div className="text-lg font-black font-mono tabular-nums text-slate-900 mt-0.5">
+                        {activePackMatch.pack.voltageV.toFixed(1)}{' '}
+                        <span className="text-xs font-sans font-normal text-slate-500">V</span>
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-teal-50/60 border border-teal-200">
+                      <div className="text-[11px] text-teal-800">电芯温区</div>
+                      <div
+                        className={`text-lg font-black font-mono tabular-nums mt-0.5 ${
+                          activePackMatch.pack.maxTempC >= 42
+                            ? 'text-red-600'
+                            : activePackMatch.pack.maxTempC >= 36
+                            ? 'text-amber-600'
+                            : 'text-slate-900'
+                        }`}
+                      >
+                        {activePackMatch.pack.minTempC}~{activePackMatch.pack.maxTempC}
+                        <span className="text-xs font-sans font-normal text-slate-500">°C</span>
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-teal-50/60 border border-teal-200">
+                      <div className="text-[11px] text-teal-800">单体压差 ΔV</div>
+                      <div
+                        className={`text-lg font-black font-mono tabular-nums mt-0.5 ${
+                          activePackMatch.pack.deltaMv >= 80
+                            ? 'text-red-600'
+                            : activePackMatch.pack.deltaMv >= 40
+                            ? 'text-amber-600'
+                            : 'text-slate-900'
+                        }`}
+                      >
+                        {activePackMatch.pack.deltaMv}{' '}
+                        <span className="text-xs font-sans font-normal text-slate-500">mV</span>
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-teal-50/60 border border-teal-200">
+                      <div className="text-[11px] text-teal-800">SOC / SOH</div>
+                      <div className="text-lg font-black font-mono tabular-nums text-slate-900 mt-0.5">
+                        {activePackMatch.pack.socPct}% / {activePackMatch.pack.sohPct}%
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* 4 Sub-array / ESS / Device / PACK KPIs */}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                   <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                    <div className="text-[11px] text-slate-500">期间可用贡献率</div>
+                    <div className="text-[11px] text-slate-500">
+                      {activeSubArrayMatch
+                        ? '子阵平均可用率'
+                        : activeEssMatch
+                        ? '储能舱可用率'
+                        : activePackMatch
+                        ? '模组可用率'
+                        : '期间可用贡献率'}
+                    </div>
                     <div
                       className={`text-xl font-black font-mono tabular-nums mt-1 ${
-                        activeDevice.availabilityContribution < 99.5
+                        displayDevice.availabilityContribution < 99.5
                           ? 'text-red-600'
                           : 'text-emerald-600'
                       }`}
                     >
-                      {activeDevice.availabilityContribution}%
+                      {displayDevice.availabilityContribution}%
                     </div>
                   </div>
                   <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                    <div className="text-[11px] text-slate-500">SLA 考核停机</div>
+                    <div className="text-[11px] text-slate-500">
+                      {activeSubArrayMatch
+                        ? '子阵累计停机'
+                        : activeEssMatch
+                        ? '储能舱累计停机'
+                        : activePackMatch
+                        ? '模组考核停机'
+                        : 'SLA 考核停机'}
+                    </div>
                     <div className="text-xl font-black font-mono tabular-nums text-slate-900 mt-1">
-                      {activeDevice.totalInterruptionMinutesInPeriod}{' '}
+                      {displayDevice.totalInterruptionMinutesInPeriod}{' '}
                       <span className="text-xs font-sans font-normal text-slate-500">min</span>
                     </div>
                   </div>
                   <div className="p-3 rounded-lg bg-cyan-50/50 border border-cyan-200">
                     <div className="text-[11px] text-cyan-800">ECO 外因停机 (免责)</div>
                     <div className="text-xl font-black font-mono tabular-nums text-cyan-800 mt-1">
-                      {activeDevice.ecoOutageMinutesInPeriod || 0}{' '}
+                      {displayDevice.ecoOutageMinutesInPeriod || 0}{' '}
                       <span className="text-xs font-sans font-normal text-cyan-700">min</span>
                     </div>
                   </div>
                   <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                    <div className="text-[11px] text-slate-500">关联可用度告警</div>
+                    <div className="text-[11px] text-slate-500">
+                      {activeSubArrayMatch
+                        ? '子阵关联告警'
+                        : activeEssMatch
+                        ? '储能舱关联告警'
+                        : activePackMatch
+                        ? '模组关联告警'
+                        : '关联可用度告警'}
+                    </div>
                     <div className="text-xl font-black font-mono tabular-nums text-amber-700 mt-1">
-                      {activeDevice.alarmCountInPeriod}{' '}
+                      {displayDevice.alarmCountInPeriod}{' '}
                       <span className="text-xs font-sans font-normal text-slate-500">条</span>
                     </div>
                   </div>
                 </div>
 
-                {/* Per-Device 5-Minute Status Dots Curve & Detail Table */}
+                {/* Clickable Child ESS Containers List when viewing a Sub-array */}
+                {activeSubArrayMatch && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-slate-800 flex items-center justify-between">
+                      <span>下辖储能舱 (ESS) 可用度明细</span>
+                      <span className="text-[11px] font-normal text-slate-500">
+                        点击任意储能舱查看舱内数据
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 text-xs">
+                      {activeSubArrayMatch.essSummaries.map(es => (
+                        <button
+                          key={es.essCode}
+                          type="button"
+                          onClick={() => handleSelectEss(es.essCode)}
+                          className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                            es.status.periodStatus === 'FAULT'
+                              ? 'bg-red-50/70 border-red-200 hover:bg-red-100/70'
+                              : es.status.periodStatus === 'WARNING'
+                              ? 'bg-amber-50/70 border-amber-200 hover:bg-amber-100/70'
+                              : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-blue-50/40'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-bold text-slate-900">
+                              {es.essCode}
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                es.status.periodStatus === 'FAULT'
+                                  ? 'bg-red-100 text-red-700'
+                                  : es.status.periodStatus === 'WARNING'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-emerald-100 text-emerald-800'
+                              }`}
+                            >
+                              {es.status.periodStatusLabel}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex items-baseline justify-between">
+                            <span
+                              className={`text-base font-black font-mono tabular-nums ${
+                                es.status.availabilityContribution < 99.5
+                                  ? 'text-red-600'
+                                  : 'text-emerald-600'
+                              }`}
+                            >
+                              {es.status.availabilityContribution}%
+                            </span>
+                            <span className="text-[11px] text-slate-500 font-mono">
+                              {es.pcsCount}PCS · {es.clusterCount}簇
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Sub-array Owned PCS Summary Strip (2:1 ratio) */}
+                    <div className="pt-2 space-y-2">
+                      <div className="text-xs font-bold text-slate-800 flex items-center justify-between">
+                        <span>下辖 PCS 变流器 ({activeSubArrayMatch.pcsUnits.length} 台 · 与簇 2:1 配比)</span>
+                        <span className="text-[11px] font-normal text-slate-500">
+                          点击任意 PCS 查看曲线与告警
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-1.5 text-[11px]">
+                        {activeSubArrayMatch.pcsUnits.map(pcs => (
+                          <button
+                            key={pcs.deviceCode}
+                            type="button"
+                            onClick={() => handleSelectDevice(pcs.deviceCode)}
+                            className={`px-2 py-1.5 rounded-md border text-left transition-colors cursor-pointer ${
+                              pcs.periodStatus === 'FAULT'
+                                ? 'bg-red-50 border-red-300 text-red-900 hover:bg-red-100'
+                                : pcs.periodStatus === 'WARNING'
+                                ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                                : pcs.periodStatus === 'ECO_STANDBY'
+                                ? 'bg-cyan-50 border-cyan-300 text-cyan-900 hover:bg-cyan-100'
+                                : 'bg-white border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50/40'
+                            }`}
+                            title={`${pcs.deviceCode} · 配对 ${pcs.pairedClusterCode || ''} · ${pcs.periodStatusLabel}`}
+                          >
+                            <div className="font-mono font-bold truncate">
+                              {pcs.deviceCode.replace(/^PCS-/, '')}
+                            </div>
+                            <div className="text-[10px] font-mono opacity-80">
+                              {pcs.availabilityContribution}%
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Clickable Child BMS Clusters & Paired 2:1 PCS List when viewing an ESS container */}
+                {activeEssMatch && (
+                  <div className="space-y-3">
+                    <div className="space-y-2">
+                      <div className="text-xs font-bold text-slate-800 flex items-center justify-between">
+                        <span>舱内电池簇可用度明细</span>
+                        <span className="text-[11px] font-normal text-slate-500">
+                          点击任意电池簇查看簇曲线与明细
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                        {activeEssMatch.clusters.map(rack => (
+                          <button
+                            key={rack.deviceCode}
+                            type="button"
+                            onClick={() => handleSelectDevice(rack.deviceCode)}
+                            className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                              rack.periodStatus === 'FAULT'
+                                ? 'bg-red-50/70 border-red-200 hover:bg-red-100/70'
+                                : rack.periodStatus === 'WARNING'
+                                ? 'bg-amber-50/70 border-amber-200 hover:bg-amber-100/70'
+                                : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-blue-50/40'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono font-bold text-slate-900">
+                                {rack.deviceCode}
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                  rack.periodStatus === 'FAULT'
+                                    ? 'bg-red-100 text-red-700'
+                                    : rack.periodStatus === 'WARNING'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-emerald-100 text-emerald-800'
+                                }`}
+                              >
+                                {rack.periodStatusLabel}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                              {rack.deviceName}
+                            </div>
+                            <div className="mt-1.5 flex items-baseline justify-between">
+                              <span
+                                className={`text-base font-black font-mono tabular-nums ${
+                                  rack.availabilityContribution < 99.5
+                                    ? 'text-red-600'
+                                    : 'text-emerald-600'
+                                }`}
+                              >
+                                {rack.availabilityContribution}%
+                              </span>
+                              <span className="text-[11px] text-slate-500 font-mono">
+                                停机 {rack.totalInterruptionMinutesInPeriod} min ·{' '}
+                                {rack.packs?.length || 8} PACK
+                              </span>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {activeEssMatch.pcsUnits.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-xs font-bold text-slate-800 flex items-center justify-between">
+                          <span>配对 PCS 变流器 ({activeEssMatch.pcsUnits.length} 台 · 与簇 2:1)</span>
+                          <span className="text-[11px] font-normal text-slate-500">
+                            点击任意 PCS 查看曲线与明细
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                          {activeEssMatch.pcsUnits.map(pcs => (
+                            <button
+                              key={pcs.deviceCode}
+                              type="button"
+                              onClick={() => handleSelectDevice(pcs.deviceCode)}
+                              className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                                pcs.periodStatus === 'FAULT'
+                                  ? 'bg-red-50/70 border-red-200 hover:bg-red-100/70'
+                                  : pcs.periodStatus === 'WARNING'
+                                  ? 'bg-amber-50/70 border-amber-200 hover:bg-amber-100/70'
+                                  : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-blue-50/40'
+                              }`}
+                            >
+                              <div className="font-mono font-bold text-[11px] text-slate-900 truncate">
+                                {pcs.deviceCode}
+                              </div>
+                              <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                                {pcs.pairedClusterCode}
+                              </div>
+                              <div className="mt-1 flex items-center justify-between">
+                                <span
+                                  className={`text-xs font-black font-mono ${
+                                    pcs.availabilityContribution < 99.5
+                                      ? 'text-red-600'
+                                      : 'text-emerald-600'
+                                  }`}
+                                >
+                                  {pcs.availabilityContribution}%
+                                </span>
+                                <span className="text-[10px] text-slate-500">
+                                  {pcs.periodStatusLabel}
+                                </span>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Per-Sub-array / ESS / Device / PACK 5-Minute Status Dots Curve & Detail Table */}
                 <div className="pt-4 border-t border-slate-200">
                   <DeviceFiveMinDotsPanel
                     site={site}
-                    device={activeDevice}
-                    alarms={alarms}
+                    device={displayDevice}
+                    alarms={displayAlarms}
                     workOrders={workOrders}
                     targetDate={targetDateForDots}
                     availableDates={availableDates}
@@ -1574,9 +2374,21 @@ export const SiteAvailabilityDetailsDeepTab: React.FC<SiteAvailabilityDetailsDee
 
                 {/* Associated Work Orders / Alarms (Default: Work Orders) */}
                 <div className="pt-3 border-t border-slate-200">
-                  {renderRelatedPanel(activeDeviceAlarms, activeDeviceWorkOrders, {
-                    deviceCode: activeDevice.deviceCode,
-                    titlePrefix: '该设备关联'
+                  {renderRelatedPanel(displayAlarms, displayWorkOrders, {
+                    deviceCode: activeSubArrayMatch
+                      ? activeSubArrayMatch.clusters[0]?.deviceCode
+                      : activeEssMatch
+                      ? activeEssMatch.clusters[0]?.deviceCode
+                      : activePackMatch
+                      ? activePackMatch.cluster.deviceCode
+                      : displayDevice.deviceCode,
+                    titlePrefix: activeSubArrayMatch
+                      ? '该子阵关联'
+                      : activeEssMatch
+                      ? '该储能舱关联'
+                      : activePackMatch
+                      ? '该模组关联'
+                      : '该设备关联'
                   })}
                 </div>
               </div>

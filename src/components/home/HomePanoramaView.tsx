@@ -1,8 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  motion,
+  useMotionValueEvent,
+  useReducedMotion,
+  useScroll,
+  useSpring,
+  useTransform
+} from 'motion/react';
 import { useApp, PlatformDomain, NavigationTab } from '../../context/AppContext';
 import {
   Activity,
   AlertOctagon,
+  ArrowDown,
   ArrowUpRight,
   BarChart3,
   BookOpen,
@@ -21,9 +30,14 @@ import {
   Wrench,
   Zap
 } from 'lucide-react';
-import stationBanner from '../../assets/images/domain_station_panorama_1797993673665.jpg';
-import dataCenterBanner from '../../assets/images/domain_datacenter_panorama_1797993674387.jpg';
-import pvStorageBanner from '../../assets/images/domain_pv_storage_panorama_1797993674682.jpg';
+import { CommandSearchModal, CommandServiceEntry } from './CommandSearchModal';
+import { EditorialChapterHeader } from './EditorialChapterHeader';
+import { HeroAuroraBackdrop } from './HeroAuroraBackdrop';
+import { SpotlightServiceCard } from './SpotlightServiceCard';
+import heroSwissArch from '../../assets/images/hero_swiss_energy_architecture_1798266381698.jpg';
+import stationArchImg from '../../assets/images/chapter_station_architecture_1798266382459.jpg';
+import dataCenterArchImg from '../../assets/images/chapter_datacenter_architecture_1798266382942.jpg';
+import pvStorageArchImg from '../../assets/images/chapter_pv_storage_architecture_1798266383524.jpg';
 
 interface ServiceItem {
   id: string;
@@ -47,9 +61,11 @@ interface DomainCatalogItem {
   name: string;
   subtitle: string;
   description: string;
+  plateCaption: string;
   banner: string;
   icon: React.ComponentType<{ className?: string }>;
-  fallbackGradient: string;
+  primaryTargetTab: NavigationTab;
+  primaryActionLabel: string;
   groups: ServiceGroup[];
 }
 
@@ -59,10 +75,13 @@ const DOMAIN_CATALOG: DomainCatalogItem[] = [
     index: '01',
     name: '电站',
     subtitle: '储能与能源站点全生命周期专业服务',
-    description: '覆盖售前签约评估、在运可用度 SLA 监控、性能工况体检、灵活性能保证算法及资产运维闭环。',
-    banner: stationBanner,
+    description:
+      '覆盖售前签约评估、在运可用度 SLA 监控、性能工况体检、灵活性能保证算法及资产运维闭环。',
+    plateCaption: 'Plate 01 · 大型储能电站与并网设施',
+    banner: stationArchImg,
     icon: Zap,
-    fallbackGradient: 'from-slate-900 via-blue-950 to-slate-800',
+    primaryTargetTab: 'availability_monitor',
+    primaryActionLabel: '进入可用度监控',
     groups: [
       {
         id: 'station-availability',
@@ -82,7 +101,7 @@ const DOMAIN_CATALOG: DomainCatalogItem[] = [
             description: '跟踪在运站点 SLA 达成状态，支持下钻 5 分钟打点与中断明细',
             targetTab: 'availability_monitor',
             icon: Activity,
-            keywords: '可用度 监控 SLA 达标 5分钟 跌破',
+            keywords: '可用度 监控 SLA 达标 5分钟 跌破 ECO',
             metricKey: 'sites'
           },
           {
@@ -232,10 +251,13 @@ const DOMAIN_CATALOG: DomainCatalogItem[] = [
     index: '02',
     name: '数据中心',
     subtitle: '绿色算力能效治理与客户价值服务',
-    description: '围绕数据中心 PUE 优化、液冷改造与运维提效，提供商机挖掘与专业服务期刊交付。',
-    banner: dataCenterBanner,
+    description:
+      '围绕数据中心 PUE 优化、液冷改造与运维提效，提供商机挖掘与专业服务期刊交付。',
+    plateCaption: 'Plate 02 · 液冷算力中心与能效架构',
+    banner: dataCenterArchImg,
     icon: Server,
-    fallbackGradient: 'from-slate-900 via-slate-800 to-teal-950',
+    primaryTargetTab: 'service_journal',
+    primaryActionLabel: '进入服务期刊',
     groups: [
       {
         id: 'dc-commercial',
@@ -272,10 +294,13 @@ const DOMAIN_CATALOG: DomainCatalogItem[] = [
     index: '03',
     name: '分布式光储充',
     subtitle: '工商业光储充协同运营与收益分析',
-    description: '面向工商业园区与充电场站，打通商机挖掘、建站入网诊断与分时电价智慧运营闭环。',
-    banner: pvStorageBanner,
+    description:
+      '面向工商业园区与充电场站，打通商机挖掘、建站入网诊断与分时电价智慧运营闭环。',
+    plateCaption: 'Plate 03 · 工商业园区光储充一体化场站',
+    banner: pvStorageArchImg,
     icon: SunMedium,
-    fallbackGradient: 'from-slate-900 via-sky-950 to-slate-800',
+    primaryTargetTab: 'ai_pv_storage_analysis',
+    primaryActionLabel: '进入光储运营分析',
     groups: [
       {
         id: 'pv-commercial',
@@ -321,16 +346,116 @@ export const HomePanoramaView: React.FC = () => {
 
   const [domainFilter, setDomainFilter] = useState<'all' | PlatformDomain>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [isCommandOpen, setIsCommandOpen] = useState(false);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [isScrolled, setIsScrolled] = useState(false);
 
-  const activeAlertsCount = alerts.filter(a => a.status === 'active').length;
+  const heroFrameRef = useRef<HTMLDivElement | null>(null);
+  const prefersReducedMotion = useReducedMotion();
+  const { scrollY, scrollYProgress } = useScroll();
+  const smoothProgress = useSpring(scrollYProgress, {
+    stiffness: 220,
+    damping: 32,
+    restDelta: 0.001
+  });
 
-  const metricLabelMap: Record<NonNullable<ServiceItem['metricKey']>, string> = {
-    sites: `${sites.length} 站`,
-    alerts: `${activeAlertsCount} 待处理`,
-    contracts: `${contracts.length} 份合同`,
-    workOrders: `${workOrders.length} 张工单`
+  const { scrollYProgress: heroScrollProgress } = useScroll({
+    target: heroFrameRef,
+    offset: ['start start', 'end start']
+  });
+  const heroParallaxY = useTransform(
+    heroScrollProgress,
+    [0, 1],
+    prefersReducedMotion ? [0, 0] : [0, 26]
+  );
+
+  useMotionValueEvent(scrollY, 'change', latest => {
+    const next = latest > 12;
+    setIsScrolled(prev => (prev === next ? prev : next));
+  });
+
+  const handleKpiPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const el = e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    el.style.setProperty('--spot-x', `${e.clientX - rect.left}px`);
+    el.style.setProperty('--spot-y', `${e.clientY - rect.top}px`);
   };
+
+  // Global Cmd+K / Ctrl+K command launcher shortcut
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandOpen(prev => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, []);
+
+  // Live operational telemetry derived strictly from AppContext state
+  const liveKpis = useMemo(() => {
+    const totalSites = sites.length;
+    const totalCapacityMw = sites.reduce((sum, s) => sum + (s.capacityMw || 0), 0);
+    const compliantCount = sites.filter(
+      s => s.currentAvailability >= s.slaThreshold
+    ).length;
+    const slaComplianceRate =
+      totalSites > 0 ? (compliantCount / totalSites) * 100 : 100;
+    const avgAvailability =
+      totalSites > 0
+        ? sites.reduce((sum, s) => sum + s.currentAvailability, 0) / totalSites
+        : 0;
+    const activeAlertsCount = alerts.filter(a => a.status === 'active').length;
+
+    return {
+      totalSites,
+      totalCapacityMw,
+      compliantCount,
+      slaComplianceRate,
+      avgAvailability,
+      activeAlertsCount,
+      contractsCount: contracts.length,
+      workOrdersCount: workOrders.length
+    };
+  }, [sites, alerts, contracts, workOrders]);
+
+  const metricLabelMap: Record<NonNullable<ServiceItem['metricKey']>, string> = useMemo(
+    () => ({
+      sites: `${liveKpis.totalSites} 站`,
+      alerts: `${liveKpis.activeAlertsCount} 待处理`,
+      contracts: `${liveKpis.contractsCount} 份合同`,
+      workOrders: `${liveKpis.workOrdersCount} 张工单`
+    }),
+    [liveKpis]
+  );
+
+  const commandEntries: CommandServiceEntry[] = useMemo(() => {
+    const list: CommandServiceEntry[] = [];
+    for (const domain of DOMAIN_CATALOG) {
+      for (const group of domain.groups) {
+        for (const service of group.services) {
+          list.push({
+            id: service.id,
+            domainId: domain.id,
+            domainIndex: domain.index,
+            domainName: domain.name,
+            groupTitle: group.title,
+            label: service.label,
+            description: service.description,
+            targetTab: service.targetTab,
+            keywords: service.keywords,
+            metricLabel: service.metricKey ? metricLabelMap[service.metricKey] : undefined,
+            icon: service.icon
+          });
+        }
+      }
+    }
+    return list;
+  }, [metricLabelMap]);
+
+  const totalServiceCount = commandEntries.length;
+  const isFiltering = domainFilter !== 'all' || searchQuery.trim().length > 0;
 
   const filteredCatalog = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -340,7 +465,8 @@ export const HomePanoramaView: React.FC = () => {
           .map(group => {
             const services = group.services.filter(service => {
               if (!q) return true;
-              const hay = `${domain.name} ${group.title} ${service.label} ${service.description} ${service.keywords}`.toLowerCase();
+              const hay =
+                `${domain.index} ${domain.name} ${group.title} ${service.label} ${service.description} ${service.keywords}`.toLowerCase();
               return hay.includes(q);
             });
             return { ...group, services };
@@ -350,6 +476,15 @@ export const HomePanoramaView: React.FC = () => {
       })
       .filter(d => d.groups.length > 0);
   }, [domainFilter, searchQuery]);
+
+  const matchedServiceCount = useMemo(
+    () =>
+      filteredCatalog.reduce(
+        (sum, d) => sum + d.groups.reduce((gSum, g) => gSum + g.services.length, 0),
+        0
+      ),
+    [filteredCatalog]
+  );
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -369,89 +504,321 @@ export const HomePanoramaView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#f4f6f9] text-slate-900 flex flex-col">
-      {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-6 lg:px-10 flex items-center justify-between gap-8">
+    <div className="min-h-screen w-full bg-[#fafbfd] text-slate-900 flex flex-col">
+      {/* Strict 3-Zone Swiss Top Navigation Bar */}
+      <header
+        className={`sticky top-0 z-30 h-16 border-b px-6 lg:px-12 flex items-center justify-between gap-8 transition-all duration-200 ${
+          isScrolled
+            ? 'bg-white/88 backdrop-blur-md border-slate-200/90 shadow-[0_1px_14px_-6px_rgba(11,31,58,0.12)]'
+            : 'bg-white/95 backdrop-blur-sm border-slate-200'
+        }`}
+      >
+        {/* Zone 1: Single text element brand wordmark */}
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600 rounded"
+          className="text-base font-bold tracking-[-0.02em] text-[#0b1f3a] whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1d4ed8] rounded"
         >
           专业服务运营平台
         </button>
 
+        {/* Zone 2: 4 clean single-line editorial nav links */}
         <nav
           aria-label="全景导航"
-          className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600"
+          className="hidden md:flex items-center gap-8 text-sm font-medium text-slate-600"
         >
           <button
             type="button"
-            onClick={handleResetFilters}
-            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => {
+              handleResetFilters();
+              scrollToSection('catalog-directory');
+            }}
+            className="hover:text-[#0b1f3a] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             服务全景
           </button>
           <button
             type="button"
             onClick={() => handleDomainJump('station')}
-            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="hover:text-[#0b1f3a] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             电站
           </button>
           <button
             type="button"
             onClick={() => handleDomainJump('data_center')}
-            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="hover:text-[#0b1f3a] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             数据中心
           </button>
           <button
             type="button"
             onClick={() => handleDomainJump('distributed_pv_storage')}
-            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="hover:text-[#0b1f3a] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             分布式光储充
           </button>
         </nav>
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          <img
-            src={currentUser.avatar}
-            alt={currentUser.name}
-            referrerPolicy="no-referrer"
-            className="w-7 h-7 rounded-full object-cover bg-slate-200"
-          />
-          <span className="hidden sm:inline text-xs font-medium text-slate-700 max-w-[120px] truncate">
-            {currentUser.name.split(' ')[0]}
-          </span>
-        </div>
+        {/* Zone 3: Single primary action (Global Command Search) */}
+        <button
+          type="button"
+          id="btn-header-global-search"
+          onClick={() => setIsCommandOpen(true)}
+          className="inline-flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-[#0b1f3a] bg-[#f4f6fa] hover:bg-[#e9eff8] border border-slate-200/90 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d4ed8]"
+        >
+          <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+          <span>全局检索</span>
+          <span className="hidden sm:inline font-mono text-[11px] text-slate-400">⌘K</span>
+        </button>
+
+        {/* Flush scroll-linked luminous progress indicator */}
+        <motion.div
+          aria-hidden="true"
+          style={{ scaleX: prefersReducedMotion ? scrollYProgress : smoothProgress }}
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[2.5px] origin-left bg-gradient-to-r from-[#0b1f3a] via-[#2563eb] to-[#0ea5e9] shadow-[0_1px_8px_rgba(37,99,235,0.42)]"
+        />
       </header>
 
-      {/* Hero Panoramic Band */}
-      <section className="bg-[#0a192f] text-white border-b border-slate-800">
-        <div className="max-w-[1440px] mx-auto px-6 lg:px-10 py-10 lg:py-12">
-          <div className="max-w-2xl space-y-3">
-            <div className="text-xs font-medium text-blue-300 tracking-wide">
-              电站 · 数据中心 · 分布式光储充
-            </div>
-            <h1 className="text-3xl lg:text-4xl font-bold tracking-tight leading-tight text-white [text-wrap:balance]">
-              全领域专业服务运营全景
-            </h1>
+      {/* Asymmetric Magazine Editorial Hero with Fluid Light Aurora, Grid & Particle Field */}
+      <HeroAuroraBackdrop variant="light">
+        <div className="max-w-[1440px] mx-auto px-6 lg:px-12 pt-10 pb-10 lg:pt-14 lg:pb-14">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
+            {/* Left Editorial Column (5 cols) */}
+            <motion.div
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.44, ease: [0.16, 1, 0.3, 1] }}
+              className="lg:col-span-5 flex flex-col justify-between gap-8"
+            >
+              <div className="space-y-5">
+                <div className="text-xs font-medium text-slate-500 tracking-wide">
+                  电站 · 数据中心 · 分布式光储充
+                </div>
+
+                <h1 className="text-[clamp(2.1rem,3.4vw,3.25rem)] font-bold tracking-[-0.03em] leading-[1.12] text-[#0b1f3a] [text-wrap:balance]">
+                  全领域专业服务运营全景
+                </h1>
+
+                <p className="text-[15px] text-slate-600 leading-[1.68] max-w-md">
+                  面向能源基础设施全生命周期，统一承载可用度 SLA 履约监测、性能工况诊断、灵活质保算法与跨领域商业化服务闭环。
+                </p>
+
+                <div className="pt-2 flex flex-wrap items-center gap-4">
+                  <button
+                    type="button"
+                    id="btn-hero-primary-monitor"
+                    onClick={() => navigateToService('station', 'availability_monitor')}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#0b1f3a] hover:bg-[#15345e] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d4ed8]"
+                  >
+                    <span>进入电站可用度监控</span>
+                    <ArrowUpRight className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection('catalog-directory')}
+                    className="inline-flex items-center gap-1.5 px-2 py-2 text-xs font-semibold text-slate-600 hover:text-[#0b1f3a] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span>浏览三大领域目录</span>
+                    <ArrowDown className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Hero Command Search Quick Entry */}
+              <div className="pt-6 border-t border-slate-200/80 space-y-2.5">
+                <button
+                  type="button"
+                  id="btn-hero-command-trigger"
+                  onClick={() => setIsCommandOpen(true)}
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left bg-white/85 backdrop-blur-xs hover:bg-white border border-slate-200 hover:border-[#2563eb]/45 rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1d4ed8]"
+                >
+                  <span className="flex items-center gap-2.5 text-xs text-slate-500 truncate">
+                    <Search className="w-4 h-4 text-slate-400 shrink-0" />
+                    <span className="truncate">
+                      快速检索 {totalServiceCount} 项专业服务（如 SLA、SOH、ECO、PUE）
+                    </span>
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-400 whitespace-nowrap shrink-0">
+                    ⌘K
+                  </span>
+                </button>
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>覆盖 3 大业务领域 · 10 组核心能力</span>
+                  <span className="font-mono tabular-nums">{totalServiceCount} 项服务在线就绪</span>
+                </div>
+              </div>
+            </motion.div>
+
+            {/* Right Architectural Photography Showcase (7 cols) with Scroll Parallax */}
+            <motion.div
+              initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.52, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+              className="lg:col-span-7 flex flex-col"
+            >
+              <div
+                ref={heroFrameRef}
+                className="relative flex-1 aspect-[16/9] lg:aspect-auto lg:min-h-[380px] rounded-lg overflow-hidden border border-slate-200/90 bg-[#eef2f7] shadow-[0_18px_46px_-32px_rgba(11,31,58,0.28)]"
+              >
+                {!failedImages.hero ? (
+                  <motion.div
+                    style={{ y: heroParallaxY }}
+                    className="absolute inset-0 -top-6 -bottom-6 will-change-transform"
+                  >
+                    <img
+                      src={heroSwissArch}
+                      alt="极简建筑风格的储能与清洁能源基础设施全景"
+                      referrerPolicy="no-referrer"
+                      onError={() => setFailedImages(prev => ({ ...prev, hero: true }))}
+                      className="w-full h-full object-cover scale-[1.08]"
+                    />
+                  </motion.div>
+                ) : (
+                  <div className="w-full h-full swiss-hairline-grid bg-gradient-to-br from-slate-100 via-[#edf2fa] to-slate-200/70 flex flex-col items-center justify-center gap-2 text-slate-400">
+                    <Zap className="w-10 h-10 text-[#0b1f3a]/25" />
+                    <span className="text-xs font-mono">全领域能源基础设施全景</span>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </div>
+        </div>
+      </HeroAuroraBackdrop>
+
+      {/* Full-Width Live Cross-Domain Operational KPI Strip */}
+      <section
+        aria-label="实时跨领域运营核心指标"
+        className="bg-[#fafbfd] border-b border-slate-200"
+      >
+        <div className="max-w-[1440px] mx-auto px-6 lg:px-12">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-slate-200">
+            {/* KPI 1: Managed Sites & Capacity */}
+            <button
+              type="button"
+              id="kpi-home-sites"
+              onPointerMove={handleKpiPointerMove}
+              onClick={() => navigateToService('station', 'sites')}
+              className="spotlight-card group text-left py-6 sm:pr-6 lg:px-6 lg:first:pl-0 hover:bg-white/90 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#1d4ed8]"
+            >
+              <span className="spotlight-card-surface" aria-hidden="true" />
+              <div className="relative z-10 flex items-center justify-between gap-2 text-xs text-slate-500">
+                <span>在运托管站点</span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-[#1d4ed8] transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </div>
+              <div className="relative z-10 mt-2 flex items-baseline gap-2">
+                <span className="text-2xl sm:text-[26px] font-semibold font-mono tabular-nums tracking-tight text-[#0b1f3a]">
+                  {liveKpis.totalSites}
+                </span>
+                <span className="text-xs text-slate-500">座站点</span>
+              </div>
+              <div className="relative z-10 mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
+                总装机 {liveKpis.totalCapacityMw.toLocaleString()} MW · 站点台账
+              </div>
+            </button>
+
+            {/* KPI 2: SLA Compliance & Average Availability */}
+            <button
+              type="button"
+              id="kpi-home-sla"
+              onPointerMove={handleKpiPointerMove}
+              onClick={() => navigateToService('station', 'availability_monitor')}
+              className="spotlight-card group text-left py-6 sm:pl-6 lg:px-6 hover:bg-white/90 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#1d4ed8]"
+            >
+              <span className="spotlight-card-surface" aria-hidden="true" />
+              <div className="relative z-10 flex items-center justify-between gap-2 text-xs text-slate-500">
+                <span>合同 SLA 达标率</span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-[#1d4ed8] transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </div>
+              <div className="relative z-10 mt-2 flex items-baseline gap-2">
+                <span className="text-2xl sm:text-[26px] font-semibold font-mono tabular-nums tracking-tight text-[#0b1f3a]">
+                  {liveKpis.slaComplianceRate.toFixed(1)}%
+                </span>
+                <span className="text-xs font-medium text-[#0f766e]">
+                  {liveKpis.compliantCount}/{liveKpis.totalSites} 达标
+                </span>
+              </div>
+              <div className="relative z-10 mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
+                全网平均可用度 {liveKpis.avgAvailability.toFixed(2)}%
+              </div>
+            </button>
+
+            {/* KPI 3: Active Contracts & Work Orders */}
+            <button
+              type="button"
+              id="kpi-home-contracts"
+              onPointerMove={handleKpiPointerMove}
+              onClick={() => navigateToService('station', 'contracts')}
+              className="spotlight-card group text-left py-6 sm:pr-6 lg:px-6 hover:bg-white/90 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#1d4ed8]"
+            >
+              <span className="spotlight-card-surface" aria-hidden="true" />
+              <div className="relative z-10 flex items-center justify-between gap-2 text-xs text-slate-500">
+                <span>生效履约合同</span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-[#1d4ed8] transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </div>
+              <div className="relative z-10 mt-2 flex items-baseline gap-2">
+                <span className="text-2xl sm:text-[26px] font-semibold font-mono tabular-nums tracking-tight text-[#0b1f3a]">
+                  {liveKpis.contractsCount}
+                </span>
+                <span className="text-xs text-slate-500">份合同</span>
+              </div>
+              <div className="relative z-10 mt-1.5 text-xs text-slate-500 font-mono tabular-nums">
+                联动消缺工单 {liveKpis.workOrdersCount} 张
+              </div>
+            </button>
+
+            {/* KPI 4: Active Alerts */}
+            <button
+              type="button"
+              id="kpi-home-alerts"
+              onPointerMove={handleKpiPointerMove}
+              onClick={() => navigateToService('station', 'alerts')}
+              className="spotlight-card group text-left py-6 sm:pl-6 lg:pl-6 lg:pr-0 hover:bg-white/90 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#1d4ed8]"
+            >
+              <span className="spotlight-card-surface" aria-hidden="true" />
+              <div className="relative z-10 flex items-center justify-between gap-2 text-xs text-slate-500">
+                <span>待处置预警事件</span>
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-[#1d4ed8] transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </div>
+              <div className="relative z-10 mt-2 flex items-baseline gap-2.5">
+                <span
+                  className={`text-2xl sm:text-[26px] font-semibold font-mono tabular-nums tracking-tight ${
+                    liveKpis.activeAlertsCount > 0 ? 'text-[#be123c]' : 'text-[#0b1f3a]'
+                  }`}
+                >
+                  {liveKpis.activeAlertsCount}
+                </span>
+                <span
+                  className={`text-xs font-medium ${
+                    liveKpis.activeAlertsCount > 0 ? 'text-[#be123c]' : 'text-[#0f766e]'
+                  }`}
+                >
+                  {liveKpis.activeAlertsCount > 0 ? '需及时响应' : '全网运行平稳'}
+                </span>
+              </div>
+              <div className="relative z-10 mt-1.5 text-xs text-slate-500">
+                覆盖 SLA 跌破、预测预警与数据断供
+              </div>
+            </button>
           </div>
         </div>
       </section>
 
-      {/* Main Panoramic Directory */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 lg:px-10 py-8 space-y-10">
-        {/* Filter & Search Toolbar */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-200">
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start">
+      {/* Main Editorial Chapter Directory */}
+      <main
+        id="catalog-directory"
+        className="flex-1 max-w-[1440px] w-full mx-auto px-6 lg:px-12 py-12 lg:py-16 scroll-mt-16"
+      >
+        {/* Architectural Filter & Inline Search Bar */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-8 border-b border-slate-200">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#eef2f7] rounded-lg self-start">
             {(
               [
                 { id: 'all', label: '全部领域' },
-                { id: 'station', label: '电站' },
-                { id: 'data_center', label: '数据中心' },
-                { id: 'distributed_pv_storage', label: '分布式光储充' }
+                { id: 'station', label: '01 电站' },
+                { id: 'data_center', label: '02 数据中心' },
+                { id: 'distributed_pv_storage', label: '03 分布式光储充' }
               ] as const
             ).map(opt => {
               const active = domainFilter === opt.id;
@@ -461,10 +828,10 @@ export const HomePanoramaView: React.FC = () => {
                   type="button"
                   id={`btn-home-domain-filter-${opt.id}`}
                   onClick={() => setDomainFilter(opt.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
-                      ? 'bg-white text-slate-900 font-semibold shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white text-[#0b1f3a] font-semibold shadow-xs'
+                      : 'text-slate-600 hover:text-[#0b1f3a]'
                   }`}
                 >
                   {opt.label}
@@ -473,24 +840,28 @@ export const HomePanoramaView: React.FC = () => {
             })}
           </div>
 
-          <div className="flex items-center gap-3 w-full md:w-auto">
-            <div className="relative flex-1 md:w-72">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+          <div className="flex items-center gap-3 w-full lg:w-auto">
+            <div className="relative flex-1 lg:w-80">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5 pointer-events-none" />
               <input
                 type="text"
                 id="input-home-service-search"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                placeholder="检索专业服务（如 SOH、SLA、机会点、期刊）"
-                className="w-full bg-white border border-slate-300 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+                placeholder="页内筛选服务（如 SOH、SLA、机会点、期刊）"
+                className="w-full bg-white border border-slate-200/95 rounded-lg pl-10 pr-3.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#1d4ed8] focus:ring-1 focus:ring-[#1d4ed8]"
               />
             </div>
 
-            {(domainFilter !== 'all' || searchQuery) && (
+            <span className="hidden sm:inline text-xs font-mono tabular-nums text-slate-500 whitespace-nowrap shrink-0">
+              {matchedServiceCount} / {totalServiceCount} 项
+            </span>
+
+            {isFiltering && (
               <button
                 type="button"
                 onClick={handleResetFilters}
-                className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-[#0b1f3a] bg-white border border-slate-200 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>重置</span>
@@ -501,25 +872,22 @@ export const HomePanoramaView: React.FC = () => {
 
         {/* Empty State */}
         {filteredCatalog.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-xl py-16 px-6 text-center space-y-3">
-            <div className="text-sm font-semibold text-slate-900">
-              未找到匹配的专业服务
-            </div>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
-              当前关键词或筛选条件没有对应的专业服务模块，您可以清空筛选恢复三大领域的全景视图。
+          <div className="mt-10 bg-white border border-slate-200 rounded-lg py-16 px-6 text-center space-y-3">
+            <div className="text-sm font-semibold text-slate-950">未找到匹配的专业服务</div>
+            <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+              当前关键词或领域筛选条件没有对应的服务模块，您可以清空筛选恢复三大领域全景画册视图。
             </p>
             <button
               type="button"
               onClick={handleResetFilters}
-              className="mt-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors cursor-pointer"
+              className="mt-2 px-4 py-2 text-xs font-semibold text-white bg-[#0b1f3a] hover:bg-[#15345e] rounded-lg transition-colors cursor-pointer"
             >
               恢复全景视图
             </button>
           </div>
         ) : (
-          <div className="space-y-12">
-            {filteredCatalog.map(domain => {
-              const DomainIcon = domain.icon;
+          <div className="divide-y divide-slate-200">
+            {filteredCatalog.map((domain, domainIdx) => {
               const domainServiceCount = domain.groups.reduce(
                 (sum, g) => sum + g.services.length,
                 0
@@ -530,111 +898,80 @@ export const HomePanoramaView: React.FC = () => {
                 <section
                   key={domain.id}
                   id={`domain-section-${domain.id}`}
-                  className="scroll-mt-24 space-y-6"
+                  className={`scroll-mt-24 space-y-10 ${
+                    domainIdx === 0 ? 'pt-10 pb-14 lg:pt-12 lg:pb-16' : 'py-14 lg:py-16'
+                  }`}
                 >
-                  {/* Domain Visual Banner Header */}
-                  <div className="relative h-36 sm:h-40 rounded-xl overflow-hidden border border-slate-200 bg-slate-900">
-                    {!imgFailed ? (
-                      <img
-                        src={domain.banner}
-                        alt={`${domain.name}专业服务`}
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setFailedImages(prev => ({ ...prev, [domain.id]: true }))
-                        }
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div
-                        className={`w-full h-full bg-gradient-to-r ${domain.fallbackGradient} flex items-center justify-end pr-12`}
-                      >
-                        <DomainIcon className="w-24 h-24 text-white/10" />
-                      </div>
-                    )}
-                    <div
-                      className="absolute inset-0 bg-gradient-to-r from-[#0a192f]/92 via-[#0a192f]/68 to-[#0a192f]/25"
-                      aria-hidden="true"
-                    />
-                    <div className="relative z-10 h-full px-6 sm:px-8 flex flex-col justify-center max-w-3xl">
-                      <div className="flex items-center gap-2 text-xs text-blue-200 font-medium">
-                        <span className="font-mono tabular-nums">{domain.index}.</span>
-                        <span>{domain.subtitle}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums">
-                          {domain.groups.length} 组 / {domainServiceCount} 项服务
-                        </span>
-                      </div>
-                      <h2 className="text-2xl font-bold text-white tracking-tight mt-1.5 flex items-center gap-2.5">
-                        <DomainIcon className="w-5 h-5 text-blue-300 shrink-0" />
-                        <span>{domain.name}</span>
-                      </h2>
-                      <p className="text-xs sm:text-sm text-slate-200/90 mt-1.5 leading-relaxed line-clamp-2">
-                        {domain.description}
-                      </p>
-                    </div>
-                  </div>
+                  {/* Swiss Magazine Editorial Chapter Spread */}
+                  <EditorialChapterHeader
+                    index={domain.index}
+                    name={domain.name}
+                    subtitle={domain.subtitle}
+                    description={domain.description}
+                    plateCaption={domain.plateCaption}
+                    imageSrc={domain.banner}
+                    icon={domain.icon}
+                    groupCount={domain.groups.length}
+                    serviceCount={domainServiceCount}
+                    primaryActionLabel={domain.primaryActionLabel}
+                    onPrimaryAction={() =>
+                      navigateToService(domain.id, domain.primaryTargetTab)
+                    }
+                    imgFailed={imgFailed}
+                    onImageError={() =>
+                      setFailedImages(prev => ({ ...prev, [domain.id]: true }))
+                    }
+                  />
 
-                  {/* Service Groups inside Domain */}
-                  <div className="space-y-6">
+                  {/* Service Groups inside Domain Chapter */}
+                  <div className="space-y-8 pt-2">
                     {domain.groups.map((group, groupIdx) => (
                       <div
                         key={group.id}
                         className={
-                          groupIdx > 0 ? 'pt-6 border-t border-slate-200/80' : ''
+                          groupIdx > 0 ? 'pt-7 border-t border-slate-200/75' : ''
                         }
                       >
-                        <div className="flex items-baseline justify-between mb-3.5">
-                          <h3 className="text-sm font-semibold text-slate-900">
+                        <motion.div
+                          initial={
+                            prefersReducedMotion || isFiltering
+                              ? false
+                              : { opacity: 0, y: 8 }
+                          }
+                          whileInView={{ opacity: 1, y: 0 }}
+                          viewport={{ once: true, amount: 0.4 }}
+                          transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
+                          className="flex items-baseline justify-between mb-4"
+                        >
+                          <h3 className="text-sm font-semibold tracking-[-0.01em] text-[#0b1f3a]">
                             {group.title}
                           </h3>
                           <span className="text-xs text-slate-500 font-mono tabular-nums">
                             {group.services.length} 项
                           </span>
-                        </div>
+                        </motion.div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-                          {group.services.map(service => {
-                            const ServiceIcon = service.icon;
-                            return (
-                              <button
-                                key={service.id}
-                                type="button"
-                                id={`home-service-card-${service.id}`}
-                                onClick={() =>
-                                  navigateToService(domain.id, service.targetTab)
-                                }
-                                className="group text-left bg-white rounded-xl p-4 border border-slate-200 hover:border-blue-500 hover:shadow-sm transition-all duration-150 flex flex-col justify-between min-h-[120px] cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
-                              >
-                                <div>
-                                  <div className="flex items-start justify-between gap-2">
-                                    <div className="flex items-center gap-2 min-w-0">
-                                      <ServiceIcon className="w-4 h-4 shrink-0 text-slate-500 group-hover:text-blue-700 transition-colors" />
-                                      <span className="text-sm font-semibold text-slate-900 group-hover:text-blue-700 transition-colors truncate">
-                                        {service.label}
-                                      </span>
-                                    </div>
-                                    <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-blue-700 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                                  </div>
-                                  <p className="text-xs text-slate-600 leading-relaxed mt-2 line-clamp-2">
-                                    {service.description}
-                                  </p>
-                                </div>
-
-                                <div className="pt-3 mt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                                  {service.metricKey ? (
-                                    <span className="font-mono tabular-nums text-slate-700 whitespace-nowrap shrink-0">
-                                      {metricLabelMap[service.metricKey]}
-                                    </span>
-                                  ) : (
-                                    <span className="text-slate-400">{group.title}</span>
-                                  )}
-                                  <span className="text-slate-500 group-hover:text-blue-700 font-medium whitespace-nowrap shrink-0">
-                                    进入
-                                  </span>
-                                </div>
-                              </button>
-                            );
-                          })}
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                          {group.services.map((service, serviceIdx) => (
+                            <SpotlightServiceCard
+                              key={service.id}
+                              id={service.id}
+                              label={service.label}
+                              description={service.description}
+                              groupTitle={group.title}
+                              metricLabel={
+                                service.metricKey
+                                  ? metricLabelMap[service.metricKey]
+                                  : undefined
+                              }
+                              icon={service.icon}
+                              onClick={() =>
+                                navigateToService(domain.id, service.targetTab)
+                              }
+                              staggerIndex={serviceIdx}
+                              skipRevealDelay={isFiltering}
+                            />
+                          ))}
                         </div>
                       </div>
                     ))}
@@ -646,13 +983,56 @@ export const HomePanoramaView: React.FC = () => {
         )}
       </main>
 
-      {/* Quiet Footer */}
-      <footer className="border-t border-slate-200 bg-white mt-8">
-        <div className="max-w-[1440px] mx-auto px-6 lg:px-10 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
-          <span>专业服务运营平台 · 全领域统一入口</span>
-          <span>点击任一专业服务模块进入对应领域工作台</span>
+      {/* Quiet Swiss Architectural Footer */}
+      <footer className="border-t border-slate-200 bg-white">
+        <div className="max-w-[1440px] mx-auto px-6 lg:px-12 py-6 flex flex-col md:flex-row md:items-center justify-between gap-4 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-semibold text-[#0b1f3a]">专业服务运营平台</span>
+            <span className="text-slate-300" aria-hidden="true">
+              ·
+            </span>
+            <span>能源基础设施全生命周期统一工作台</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-6">
+            <button
+              type="button"
+              onClick={() => handleDomainJump('station')}
+              className="hover:text-[#0b1f3a] transition-colors cursor-pointer"
+            >
+              01 电站
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDomainJump('data_center')}
+              className="hover:text-[#0b1f3a] transition-colors cursor-pointer"
+            >
+              02 数据中心
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDomainJump('distributed_pv_storage')}
+              className="hover:text-[#0b1f3a] transition-colors cursor-pointer"
+            >
+              03 分布式光储充
+            </button>
+            <span className="text-slate-300" aria-hidden="true">
+              ·
+            </span>
+            <span className="text-slate-600">
+              当前运维账号：{currentUser.name.split(' ')[0]}
+            </span>
+          </div>
         </div>
       </footer>
+
+      {/* Global Cmd+K Command Search Palette */}
+      <CommandSearchModal
+        isOpen={isCommandOpen}
+        onClose={() => setIsCommandOpen(false)}
+        entries={commandEntries}
+        onSelect={navigateToService}
+      />
     </div>
   );
 };
